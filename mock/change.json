@@ -1,0 +1,19 @@
+{
+  "release_id": "2026-12-10-moonlight-hat",
+  "triggered_by": "figma_approved_version_registered",
+  "approved_at": "2026-12-09T18:40:00+09:00",
+  "item": {
+    "id": "moonlight-hat",
+    "name": "달빛 모자",
+    "rarity": "SR"
+  },
+  "previous_path": "hat-v1.svg",
+  "approved_path": "hat-v2.svg",
+  "changed_fields": ["thumbnail"],
+  "change_summary": "썸네일 장식을 오른쪽 별에서 왼쪽 달로 교체",
+  "evidence": {
+    "figma_url": "https://www.figma.com/design/MOCK/moonlight-hat?node-id=12-340",
+    "figma_version_label": "검수용 승인 v2",
+    "note": "해커톤 샘플. 실제 Figma 연동은 이번 체크인 범위 밖"
+  }
+}

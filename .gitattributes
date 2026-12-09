@@ -1,0 +1,6 @@
+# 샘플 이미지는 Mac·Windows에서 바이트까지 동일해야 한다.
+# CRLF 변환이 끼면 체크아웃한 머신마다 파일 해시가 달라져 비교·판정 결과를 재현할 수 없다.
+*.svg  text eol=lf
+*.json text eol=lf
+*.py   text eol=lf
+*.md   text eol=lf

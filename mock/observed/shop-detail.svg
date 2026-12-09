@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="달빛 모자 승인본 - 왼쪽 달">
+  <rect width="256" height="256" fill="#F3F1FA"/>
+  <ellipse cx="128" cy="200" rx="88" ry="20" fill="#2E2456"/>
+  <path d="M128 44 L172 190 Q128 202 84 190 Z" fill="#3B2E6E"/>
+  <path d="M96 168 Q128 178 160 168 L164 186 Q128 196 92 186 Z" fill="#6C5CE7"/>
+  <circle cx="128" cy="178" r="7" fill="#CFE3FF"/>
+  <g transform="translate(60 84)">
+    <path fill-rule="evenodd" fill="#CFE3FF" d="M -26 0 a 26 26 0 1 0 52 0 a 26 26 0 1 0 -52 0 Z M -11 -5 a 22 22 0 1 0 44 0 a 22 22 0 1 0 -44 0 Z"/>
+  </g>
+</svg>
