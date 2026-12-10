@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="딸기 리본">
+  <rect width="256" height="256" fill="#F3F1FA"/>
+  <path d="M110 148 L78 206 L112 192 Z" fill="#E8738F"/>
+  <path d="M146 148 L178 206 L144 192 Z" fill="#E8738F"/>
+  <ellipse cx="86" cy="132" rx="36" ry="27" transform="rotate(-16 86 132)" fill="#FF9EB5"/>
+  <ellipse cx="170" cy="132" rx="36" ry="27" transform="rotate(16 170 132)" fill="#FF9EB5"/>
+  <circle cx="128" cy="136" r="18" fill="#E8738F"/>
+  <circle cx="123" cy="131" r="4" fill="#FFD9E2"/>
+</svg>

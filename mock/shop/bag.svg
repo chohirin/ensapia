@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="복숭아 가방">
+  <rect width="256" height="256" fill="#F3F1FA"/>
+  <path d="M100 128 Q100 84 128 84 Q156 84 156 128" stroke="#E08A5E" stroke-width="11" fill="none" stroke-linecap="round"/>
+  <rect x="76" y="124" width="104" height="78" rx="16" fill="#FFB38A"/>
+  <path d="M76 152 L180 152 L180 138 Q180 124 166 124 L90 124 Q76 124 76 138 Z" fill="#E08A5E"/>
+  <circle cx="128" cy="160" r="9" fill="#FFE3D1"/>
+</svg>

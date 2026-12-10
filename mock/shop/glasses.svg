@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="하늘 안경">
+  <rect width="256" height="256" fill="#F3F1FA"/>
+  <circle cx="94" cy="146" r="30" fill="#E8F4FD" stroke="#7AB8E8" stroke-width="9"/>
+  <circle cx="162" cy="146" r="30" fill="#E8F4FD" stroke="#7AB8E8" stroke-width="9"/>
+  <path d="M124 140 Q128 132 132 140" stroke="#7AB8E8" stroke-width="8" fill="none" stroke-linecap="round"/>
+  <path d="M64 138 L46 126" stroke="#7AB8E8" stroke-width="9" stroke-linecap="round"/>
+  <path d="M192 138 L210 126" stroke="#7AB8E8" stroke-width="9" stroke-linecap="round"/>
+</svg>

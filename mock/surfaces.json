@@ -1,0 +1,21 @@
+{
+  "release_id": "2026-12-10-moonlight-hat",
+  "surfaces": [
+    {
+      "slot": "shop-list",
+      "label": "상점 목록",
+      "owner": "@paekseunghoon",
+      "observed_path": "observed/shop-list.svg",
+      "rarity": "SR",
+      "evidence_url": "https://mock.pokecolo-twin.example/shop?item=moonlight-hat"
+    },
+    {
+      "slot": "shop-detail",
+      "label": "상점 상세",
+      "owner": "@yerin-lab",
+      "observed_path": "observed/shop-detail.svg",
+      "rarity": "SR",
+      "evidence_url": "https://mock.pokecolo-twin.example/shop/moonlight-hat"
+    }
+  ]
+}

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="민트 원피스">
+  <rect width="256" height="256" fill="#F3F1FA"/>
+  <path d="M104 70 L112 96" stroke="#7FD6C2" stroke-width="9" stroke-linecap="round"/>
+  <path d="M152 70 L144 96" stroke="#7FD6C2" stroke-width="9" stroke-linecap="round"/>
+  <path d="M100 94 L156 94 L160 136 L96 136 Z" fill="#7FD6C2"/>
+  <rect x="94" y="132" width="68" height="12" rx="6" fill="#4FB8A0"/>
+  <path d="M96 144 L160 144 L188 198 L68 198 Z" fill="#7FD6C2"/>
+  <circle cx="128" cy="114" r="6" fill="#E8FFF8"/>
+</svg>
