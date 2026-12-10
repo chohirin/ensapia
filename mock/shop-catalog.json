@@ -4,6 +4,7 @@
   "surface": "shop-list",
   "title": "상점 · 신규 아이템",
   "currency": "해피",
+  "rarity_labels": { "N": "노멀", "R": "레어", "SR": "슈퍼레어" },
   "items": [
     {
       "id": "strawberry-ribbon", "name": "딸기 리본", "rarity": "R", "price": 120,
