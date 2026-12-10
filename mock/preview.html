@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>샘플 데이터 확인</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { font-family: system-ui, 'Malgun Gothic', sans-serif; background:#FAF9FD; color:#2E2456;
+         margin:0; padding:28px; max-width:980px; }
+  h1 { font-size:21px; margin:0 0 6px; }
+  p.lead { font-size:14px; color:#6F6A88; margin:0 0 28px; line-height:1.6; }
+  h2 { font-size:15px; margin:30px 0 12px; color:#6F6A88; font-weight:600; }
+  .row { display:flex; gap:16px; flex-wrap:wrap; }
+  figure { margin:0; width:168px; }
+  figure img { width:168px; height:168px; display:block; border:1px solid #E7E3F2;
+               border-radius:12px; background:#fff; }
+  figcaption { font-size:12px; margin-top:8px; line-height:1.5; color:#6F6A88; }
+  figcaption b { display:block; font-size:13px; color:#2E2456; font-family:ui-monospace,monospace; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:14px; }
+  .card { background:#fff; border:1px solid #E7E3F2; border-radius:14px; padding:10px; }
+  .card img { width:100%; aspect-ratio:1; border-radius:10px; display:block; }
+  .nm { font-size:13px; font-weight:600; margin-top:8px; }
+  .mt { display:flex; justify-content:space-between; align-items:center; margin-top:4px; }
+  .rr { font-size:11px; font-weight:700; padding:2px 7px; border-radius:5px;
+        background:#EFEAFF; color:#6C5CE7; }
+  .pr { font-size:12px; color:#8A85A3; }
+  .card.watch { border-color:#6C5CE7; box-shadow:0 0 0 2px #EFEAFF; }
+  .tag { font-size:11px; color:#6C5CE7; font-weight:700; margin-top:6px; }
+  code { background:#EFEAFF; padding:1px 6px; border-radius:4px; font-size:12px; }
+</style>
+</head>
+<body>
+<h1>샘플 데이터 확인</h1>
+<p class="lead">
+  달빛 모자 시연용 샘플이 의도대로 그려지는지 눈으로 확인하는 페이지입니다. 판정은 하지 않습니다.<br>
+  <code>python -m http.server 8080</code> 으로 저장소를 띄운 뒤 <code>/mock/preview.html</code> 을 엽니다.
+</p>
+
+<h2>기준 이미지 — 수정 금지</h2>
+<div class="row">
+  <figure><img src="hat-v1.svg" alt="이전 승인본">
+    <figcaption><b>hat-v1.svg</b>이전 승인본 · 오른쪽 별</figcaption></figure>
+  <figure><img src="hat-v2.svg" alt="현재 승인본">
+    <figcaption><b>hat-v2.svg</b>현재 승인본 · 왼쪽 초승달</figcaption></figure>
+</div>
+
+<h2>상점이 실제로 읽는 이미지 — 교체 대상</h2>
+<div class="row">
+  <figure><img src="observed/shop-list.svg" alt="상점 목록 썸네일">
+    <figcaption><b>observed/shop-list.svg</b>상점 목록</figcaption></figure>
+  <figure><img src="observed/shop-detail.svg" alt="상점 상세 썸네일">
+    <figcaption><b>observed/shop-detail.svg</b>상점 상세</figcaption></figure>
+</div>
+
+<h2>판정 검증용 케이스</h2>
+<div class="row">
+  <figure><img src="cases/renamed.svg" alt="이름만 다른 동일 그림">
+    <figcaption><b>cases/renamed.svg</b>이름만 다른 동일 그림 · match 기대</figcaption></figure>
+  <figure><img src="cases/unrelated.svg" alt="무관한 그림">
+    <figcaption><b>cases/unrelated.svg</b>무관한 그림 · review 기대</figcaption></figure>
+  <figure><img src="cases/broken.svg" alt="손상된 파일">
+    <figcaption><b>cases/broken.svg</b>손상 파일 · 깨져 보이는 것이 정상</figcaption></figure>
+</div>
+
+<h2>상점 목록 화면</h2>
+<div class="grid" id="shop"></div>
+
+<script>
+fetch('shop-catalog.json?t=' + Date.now())
+  .then(r => r.json())
+  .then(d => {
+    document.getElementById('shop').innerHTML = d.items.map(i => `
+      <div class="card${i.under_review ? ' watch' : ''}">
+        <img src="${i.thumbnail}?t=${Date.now()}" alt="${i.name}">
+        <div class="nm">${i.name}</div>
+        <div class="mt"><span class="rr">${i.rarity}</span><span class="pr">${i.price} 코코</span></div>
+        ${i.under_review ? '<div class="tag">검수 대상</div>' : ''}
+      </div>`).join('');
+  })
+  .catch(e => { document.getElementById('shop').textContent = '목록을 불러오지 못했습니다: ' + e; });
+</script>
+</body>
+</html>
