@@ -1,0 +1,32 @@
+{
+  "_comment": "상점 목록 화면이 렌더링하는 아이템 목록. 이번 검수 대상은 under_review: true 인 달빛 모자 한 건이다.",
+  "release_id": "2026-12-10-moonlight-hat",
+  "surface": "shop-list",
+  "title": "상점 · 신규 아이템",
+  "items": [
+    {
+      "id": "strawberry-ribbon", "name": "딸기 리본", "rarity": "R", "price": 120,
+      "thumbnail": "shop/ribbon.svg", "under_review": false
+    },
+    {
+      "id": "mint-dress", "name": "민트 원피스", "rarity": "SR", "price": 450,
+      "thumbnail": "shop/dress.svg", "under_review": false
+    },
+    {
+      "id": "lavender-shoes", "name": "라벤더 구두", "rarity": "R", "price": 180,
+      "thumbnail": "shop/shoes.svg", "under_review": false
+    },
+    {
+      "id": "moonlight-hat", "name": "달빛 모자", "rarity": "SR", "price": 480,
+      "thumbnail": "observed/shop-list.svg", "under_review": true
+    },
+    {
+      "id": "peach-bag", "name": "복숭아 가방", "rarity": "R", "price": 200,
+      "thumbnail": "shop/bag.svg", "under_review": false
+    },
+    {
+      "id": "sky-glasses", "name": "하늘 안경", "rarity": "N", "price": 80,
+      "thumbnail": "shop/glasses.svg", "under_review": false
+    }
+  ]
+}
