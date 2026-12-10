@@ -5,5 +5,8 @@
 __pycache__/
 *.pyc
 
+# 로컬 시연에서 생성하는 검사 이력
+/.review-history.sqlite3*
+
 # 임시 산출물
 .playwright-mcp/
