@@ -19,15 +19,16 @@ class Inspection:
 required_slots = ("shop-list", "shop-detail")
 
 
-def read_sample(name):
-    return json.loads((mock_dir / name).read_text(encoding="utf-8"))
+def read_sample(name, directory=None):
+    return json.loads(((directory or mock_dir) / name).read_text(encoding="utf-8"))
 
 
-def inspect_release():
+def inspect_release(change=None, directory=None):
     """같은 배포의 두 위치를 다시 읽고, 위치별 비교 결과를 results에 담는다."""
-    change = read_sample("change.json")
-    locations = read_sample("surfaces.json")
-    catalog = read_sample("shop-catalog.json")
+    if change is None:
+        change = read_sample("change.json", directory)
+    locations = read_sample("surfaces.json", directory)
+    catalog = read_sample("shop-catalog.json", directory)
     if not change["release_id"] == locations["release_id"] == catalog["release_id"]:
         raise ValueError("세 샘플의 배포 ID가 서로 다릅니다.")
     if "thumbnail" not in change["changed_fields"]:
@@ -42,11 +43,14 @@ def inspect_release():
     if targets[0]["thumbnail"] != surfaces["shop-list"]["observed_path"]:
         raise ValueError("카탈로그와 목록 검사 위치가 서로 다른 썸네일을 가리킵니다.")
 
-    results = [
-        compare_thumbnail(
-            slot, change["previous_path"], change["approved_path"], surfaces[slot]["observed_path"]
-        )
-        for slot in required_slots
-    ]
+    results = []
+    for slot in required_slots:
+        observed = surfaces[slot]["observed_path"]
+        paths = (change["previous_path"], change["approved_path"], observed)
+        if directory:
+            paths = tuple(directory / path for path in paths)
+        result = compare_thumbnail(slot, *paths)
+        # 화면과 인계 데이터의 이미지 참조는 샘플 JSON 기준 상대 경로다.
+        results.append(dict(result, observed_path=observed, approved_path=change["approved_path"]))
     checked_at = datetime.now().astimezone().isoformat(timespec="microseconds")
     return Inspection(checked_at, change, catalog, surfaces, results)
