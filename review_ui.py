@@ -89,7 +89,7 @@ def render_history(history, surfaces):
       </details>"""
 
 
-def render_watch(watch):
+def render_watch(watch, delivery=None):
     pages, approved, error, inspection, history = watch.view()
     entries = "".join(f"<li>{escape(p['name'])} · {escape(p['status'])}</li>" for p in pages)
     version = ('<a href="' + escape(approved["url"]) + '">' + escape(approved["label"]) + '</a>'
@@ -97,6 +97,14 @@ def render_watch(watch):
     problem = f'<p role="alert">{escape(error)}</p>' if error else ""
     panel = (f'<section aria-label="Figma 감시"><h2>Figma 감시</h2>'
              f'<p>최근 승인 {version}</p>{problem}<ul>{entries}</ul></section>')
+    if approved and not inspection and not approved.get("input_error"):
+        matched, total = watch.baseline_matches(approved)
+        panel += f'<p>시작 기준 · 최근 승인본과 관측 이미지 일치 {matched}/{total}</p>'
+    if delivery:
+        state = delivery["error"] or ("게시 준비됨" if delivery["ready"] else "봇 접근 확인 중")
+        link = (f' · <a href="{escape(delivery["permalink"])}">Slack 결과표</a>'
+                if delivery["permalink"] else "")
+        panel += f'<p>Slack {escape(delivery["channel"])} · {escape(state)}{link}</p>'
     if inspection:
         return render_review(inspection, history, panel)
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">

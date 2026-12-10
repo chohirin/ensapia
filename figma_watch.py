@@ -183,6 +183,12 @@ class ApprovalWatch:
             if db.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
                 self.record(db, get_value(db, "previous"), get_value(db, "cursor"))
 
+    def baseline_matches(self, approved):
+        """첫 승인 기준과 관측 복사본을 대조한다. 검사 및 게시 이력은 만들지 않는다."""
+        change = dict(self.change, previous_path=approved["path"], approved_path=approved["path"])
+        results = inspect_release(change, self.mock_dir).results
+        return sum(row["status"] == "match" for row in results), len(results)
+
     def results_after(self, after):
         with connection(self.database) as db:
             rows = db.execute("SELECT id, handoff FROM reports WHERE id>? ORDER BY id LIMIT 100",

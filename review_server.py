@@ -15,6 +15,7 @@ from figma_watch import ApprovalWatch
 from review_ui import render_review, render_watch
 from review_history import record_inspection
 from review_inspection import inspect_release, mock_dir, read_sample
+from slack_publisher import SlackClient, SlackPublisher
 
 
 root_dir = Path(__file__).resolve().parent
@@ -51,6 +52,11 @@ class ReviewHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = unquote(urlsplit(self.path).path)
+        publisher = getattr(self.server, "publisher", None)
+        if path == "/integration/slack" and publisher:
+            content = json.dumps(publisher.status(), ensure_ascii=False)
+            self.send_content(content.encode(), "application/json; charset=utf-8")
+            return
         if path == "/integration/results" and self.watch:
             try:
                 after = int(parse_qs(urlsplit(self.path).query).get("after", ["0"])[0])
@@ -63,7 +69,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if path == "/review":
             try:
                 if self.watch:
-                    page = render_watch(self.watch)
+                    page = render_watch(self.watch, publisher.status() if publisher else None)
                 else:
                     inspection = inspect_release()
                     history = record_inspection(inspection, history_path)
@@ -105,12 +111,17 @@ def main():
     parser.add_argument("--thumbnail-name", default="thumbnail")
     parser.add_argument("--approver-id", help="허용할 Figma 사용자 ID (생략 시 이름 규칙만 검사)")
     parser.add_argument("--slack-channel", help="결과를 받을 개발팀 채널 ID")
+    parser.add_argument("--post-to-slack", action="store_true",
+                        help="지정한 채널에 최초 검수표를 게시하고 재검사로 갱신")
     parser.add_argument("--samples", type=Path, default=mock_dir,
                         help="Figma 모드에서 사용할 샘플 JSON과 관측 SVG 폴더")
     parser.add_argument("--interval", type=int, default=60, help="자동 조회 간격(초)")
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args()
     watch = None
+    publisher = None
+    if args.post_to_slack and not (args.figma_file and args.slack_channel and os.getenv("SLACK_BOT_TOKEN")):
+        parser.error("--post-to-slack에는 --figma-file, --slack-channel과 SLACK_BOT_TOKEN이 필요합니다.")
     if args.figma_file:
         token = os.getenv("FIGMA_TOKEN")
         if not token or args.interval < 1:
@@ -131,13 +142,18 @@ def main():
         watch = ApprovalWatch(client, args.figma_file, change, root_dir / ".integration", directory,
                               prefix=prefix, card_name=card_name, layer_name=args.thumbnail_name,
                               approver_id=args.approver_id, channel_id=args.slack_channel)
+        if args.post_to_slack:
+            publisher = SlackPublisher(watch, SlackClient(os.environ["SLACK_BOT_TOKEN"]))
         print(f"승인 이름: {prefix}<페이지 이름> | 카드: {card_name}", flush=True)
     with ThreadingHTTPServer(("127.0.0.1", args.port), ReviewHandler) as server:
         server.watch = watch
+        server.publisher = publisher
         stop = threading.Event()
         if watch:
             worker = threading.Thread(target=watch.run, args=(stop, args.interval), daemon=True)
             worker.start()
+        if publisher:
+            threading.Thread(target=publisher.run, args=(stop,), daemon=True).start()
         print(f"http://127.0.0.1:{server.server_port}/review", flush=True)
         try:
             server.serve_forever()
