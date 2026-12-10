@@ -1,6 +1,7 @@
 """Figma REST에서 파일 페이지, 이름 붙인 버전, 버전 고정 SVG를 읽는다."""
 
 import json
+from datetime import datetime, timedelta, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode, urljoin, urlsplit
@@ -50,8 +51,16 @@ class FigmaClient:
                 return response.read()
         except HTTPError as error:
             retry = error.headers.get("Retry-After", "")
-            raise FigmaError(f"Figma 조회 실패 (HTTP {error.code})",
-                             int(retry) if retry.isdigit() else 0) from error
+            retry_seconds = int(retry) if retry.isdigit() else 0
+            endpoint = parts.path if authenticated else "승인 SVG 다운로드"
+            message = f"Figma {endpoint} 조회 실패 (HTTP {error.code})"
+            if error.code == 429:
+                if retry.isdigit():
+                    retry_time = datetime.now(timezone(timedelta(hours=9))) + timedelta(seconds=retry_seconds)
+                    message += f" · 재시도 가능 {retry_time:%Y-%m-%d %H:%M:%S} KST"
+                else:
+                    message += " · 재시도 시각 미제공"
+            raise FigmaError(message, retry_seconds) from error
         except (OSError, URLError, HTTPException) as error:
             raise FigmaError("Figma에 연결할 수 없습니다.") from error
 

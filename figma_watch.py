@@ -108,20 +108,21 @@ class ApprovalWatch:
             baseline_versions = get_value(db, "baseline_versions") if baseline else None
             cursor = get_value(db, "cursor")
             old_revision = get_value(db, "revision")
+        if baseline and baseline_versions is None:
+            baseline_versions = self.client.approvals(self.prefix, self.approver_id, baseline=True)
+            # 첫 승인본의 다운로드가 실패해도 재시도 중 생긴 승인을 건너뛰지 않는다.
+            with connection(self.database, write=True) as db:
+                if get_value(db, "baseline_versions") is not None:
+                    return
+                set_value(db, "baseline_versions", baseline_versions)
+            if baseline_versions:
+                print(f"Figma 승인 이력 확인 · {baseline_versions[0]['label']}", flush=True)
         revision = self.client.revision()
         if revision != old_revision:
             self.discover(revision, old_revision is None)
         # 페이지 발견은 승인 목록 요청이나 승인 이미지 다운로드를 기다리지 않는다.
-        if baseline_versions is None:
-            versions = self.client.approvals(self.prefix, self.approver_id, cursor, baseline)
-            if baseline:
-                # 첫 승인본의 다운로드가 실패해도 재시도 중 생긴 승인을 건너뛰지 않는다.
-                with connection(self.database, write=True) as db:
-                    if get_value(db, "baseline_versions") is not None:
-                        return
-                    set_value(db, "baseline_versions", versions)
-        else:
-            versions = baseline_versions
+        versions = baseline_versions if baseline else self.client.approvals(
+            self.prefix, self.approver_id, cursor)
         for version in versions:
             snapshot = self.snapshot(version)
             with connection(self.database, write=True) as db:

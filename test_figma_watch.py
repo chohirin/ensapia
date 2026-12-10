@@ -215,3 +215,5 @@ class ApprovalTest(unittest.TestCase):
             with self.assertRaises(FigmaError) as failure:
                 client.read("https://api.figma.com/test", True)
             self.assertEqual(failure.exception.retry_after, 125)
+            self.assertIn("/test", str(failure.exception))
+            self.assertIn("KST", str(failure.exception))
