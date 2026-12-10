@@ -1,0 +1,210 @@
+"""검수 결과를 한 채널에 게시하고 이후 결과로 같은 메시지를 갱신한다."""
+
+import json
+import sqlite3
+import time
+from http.client import HTTPException
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+from uuid import uuid4
+
+from figma_watch import connection, get_value, set_value
+from review_ui import status_labels
+
+
+class SlackError(Exception):
+    def __init__(self, message, *, rejected=False, retry_after=0):
+        super().__init__(message)
+        self.rejected = rejected
+        self.retry_after = retry_after
+
+
+class SlackClient:
+    def __init__(self, token):
+        self.token = token
+
+    def call(self, method, params, *, write=False):
+        url = "https://slack.com/api/" + method
+        body = None
+        if write:
+            body = json.dumps(params).encode()
+        elif params:
+            url += "?" + urlencode(params)
+        request = Request(url, data=body)
+        request.add_unredirected_header("Authorization", "Bearer " + self.token)
+        if write:
+            request.add_header("Content-Type", "application/json; charset=utf-8")
+        try:
+            with urlopen(request, timeout=15) as response:
+                result = json.load(response)
+                scopes = response.headers.get("X-OAuth-Scopes")
+        except HTTPError as error:
+            retry = error.headers.get("Retry-After", "")
+            raise SlackError(f"{method} · HTTP {error.code}", rejected=error.code == 429,
+                             retry_after=int(retry) if retry.isdigit() else 0) from error
+        except (OSError, HTTPException, ValueError) as error:
+            raise SlackError(f"{method} 응답을 확인할 수 없습니다.") from error
+        if not result.get("ok"):
+            code = result.get("error", "unknown_error")
+            # 성공 여부가 불명확하면 다시 게시하기 전에 기존 메시지를 찾는다.
+            rejected = code in {"not_authed", "invalid_auth", "token_revoked", "token_expired",
+                                "missing_scope", "channel_not_found", "not_in_channel", "is_archived",
+                                "invalid_blocks", "invalid_arguments", "no_permission", "restricted_action",
+                                "msg_too_long", "rate_limited", "ratelimited"}
+            raise SlackError(f"{method} · {code}", rejected=rejected,
+                             retry_after=60 if code in {"ratelimited", "rate_limited"} else 0)
+        if scopes is not None and method == "auth.test":
+            result["scopes"] = {value.strip() for value in scopes.split(",")}
+        return result
+
+    def preflight(self, channel):
+        identity = self.call("auth.test", {}, write=True)
+        if not identity.get("bot_id"):
+            raise SlackError("Slack Bot User OAuth Token이 필요합니다.")
+        if "scopes" in identity and "chat:write" not in identity["scopes"]:
+            raise SlackError("봇에 chat:write 권한이 필요합니다.")
+        self.call("conversations.history", {"channel": channel, "limit": 1})
+        return identity["user_id"]
+
+    def find_post(self, channel, user_id, marker, oldest):
+        params = {"channel": channel, "oldest": oldest, "limit": 100}
+        while True:
+            data = self.call("conversations.history", params)
+            for message in data["messages"]:
+                if message.get("user") == user_id and any(
+                    block.get("block_id") == marker for block in message.get("blocks", [])
+                ):
+                    return message["ts"]
+            cursor = (data.get("response_metadata") or {}).get("next_cursor")
+            if not cursor:
+                return None
+            params["cursor"] = cursor
+
+
+def rich_link(url, label):
+    return {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
+        {"type": "link", "url": url, "text": label}]}]}
+
+
+def raw_cell(text):
+    return {"type": "raw_text", "text": text}
+
+
+def message_content(report, block_id):
+    counts = report["counts"]
+    total = report["total"]
+    item = report["item"]
+    approved = report["approved"]
+    summary = (f"{item['name']} ({item['id']}) · {report['release_id']}\n"
+               f"{report['change_summary'][:1700]}\n검사 {report['checked_at']} · "
+               f"반영 완료 {counts['match']}/{total} · 미반영 {counts['mismatch']} · 확인 필요 {counts['review']}")
+    rows = [[raw_cell(title) for title in ("위치", "담당자", "판정", "이유", "근거")]]
+    notes = []
+    fallback = [summary, approved["url"]]
+    for row in report["rows"]:
+        status = status_labels[row["status"]]
+        fallback.append(f"{row['label']} · {status}")
+        cells = [raw_cell(value) for value in (row["label"], row["owner"], status, row["reason"])]
+        cells.append(rich_link(row["evidence_url"], "위치 근거 (샘플)"))
+        rows.append(cells)
+        if row["status"] != "match":
+            notes.append(f"{row['label']} ({row['owner']}) · {row['reason']}")
+    notes.append("관측 입력은 게임의 로컬 mock입니다. 댓글·대화 합의는 미수집입니다.")
+    blocks = [
+        {"type": "section", "block_id": block_id, "text": {"type": "plain_text", "text": summary}},
+        rich_link(approved["url"], "Figma 승인 썸네일 · " + approved["label"]),
+        {"type": "table", "rows": rows, "column_settings": [{"is_wrapped": True}] * 5},
+        {"type": "section", "text": {"type": "plain_text", "text": "\n".join(notes)}},
+    ]
+    return {"text": "\n".join(fallback), "blocks": blocks}
+
+
+class SlackPublisher:
+    def __init__(self, watch, client):
+        self.watch = watch
+        self.channel = watch.channel_id
+        self.client = client
+        self.user_id = None
+        self.database = watch.database.with_suffix(f".{self.channel}.slack.sqlite3")
+        with connection(self.database) as db:
+            db.execute("CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+
+    def status(self):
+        with connection(self.database) as db:
+            return {"channel": self.channel, "ready": bool(self.user_id),
+                    "sequence": get_value(db, "sequence") or 0, "permalink": get_value(db, "permalink"),
+                    "error": get_value(db, "error")}
+
+    def deliver(self):
+        # 게시 요청 전에 고유 표식을 디스크에 남긴다. 응답 유실/재시작은 같은 표식을 복구한다.
+        with connection(self.database, write=True) as db:
+            sequence = get_value(db, "sequence") or 0
+            reports = self.watch.results_after(sequence)
+            if not reports:
+                return False
+            report = reports[0]
+            if report["channel_id"] != self.channel:
+                raise SlackError("검수 결과의 수신 채널과 게시 설정이 다릅니다.")
+            claim = get_value(db, "claim")
+            first_sender = claim is None
+            if first_sender:
+                claim = {"marker": "inspection-" + uuid4().hex, "oldest": str(int(time.time()) - 60)}
+                set_value(db, "claim", claim)
+
+        rejected = None
+        with connection(self.database, write=True) as db:
+            if (get_value(db, "sequence") or 0) != sequence or get_value(db, "claim") != claim:
+                return True
+            ts = get_value(db, "ts")
+            if ts:
+                content = message_content(report, f"{claim['marker']}-{report['sequence']}")
+                self.client.call("chat.update", {**content, "channel": self.channel, "ts": ts}, write=True)
+            elif first_sender:
+                content = message_content(report, claim["marker"])
+                try:
+                    result = self.client.call("chat.postMessage",
+                                              {**content, "channel": self.channel, "unfurl_links": False,
+                                               "unfurl_media": False}, write=True)
+                    if result.get("channel") != self.channel or not result.get("ts"):
+                        raise SlackError("Slack 게시 영수증을 확인할 수 없습니다.")
+                    ts = result["ts"]
+                except SlackError as error:
+                    if not error.rejected:
+                        raise
+                    set_value(db, "claim", None)
+                    rejected = error
+            else:
+                ts = self.client.find_post(self.channel, self.user_id, claim["marker"], claim["oldest"])
+                if not ts:
+                    raise SlackError("최초 게시 응답 미확인 · 기존 표를 찾는 중입니다.")
+            if ts:
+                set_value(db, "ts", ts)
+                set_value(db, "sequence", report["sequence"])
+        if rejected:
+            raise rejected
+        return True
+
+    def poll(self):
+        if self.user_id is None:
+            self.user_id = self.client.preflight(self.channel)
+        while self.deliver():
+            pass
+        with connection(self.database, write=True) as db:
+            ts = get_value(db, "ts")
+            if ts and not get_value(db, "permalink"):
+                response = self.client.call("chat.getPermalink", {"channel": self.channel, "message_ts": ts})
+                set_value(db, "permalink", response["permalink"])
+            set_value(db, "error", None)
+
+    def run(self, stop):
+        while not stop.is_set():
+            delay = 3
+            try:
+                self.poll()
+            except (SlackError, OSError, sqlite3.Error, ValueError, KeyError) as error:
+                delay = max(30, getattr(error, "retry_after", 0))
+                with connection(self.database, write=True) as db:
+                    set_value(db, "error", str(error))
+                print(f"Slack 전달 확인 필요 · {error}", flush=True)
+            stop.wait(delay)
