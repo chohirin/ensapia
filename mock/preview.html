@@ -74,7 +74,7 @@ fetch('shop-catalog.json?t=' + Date.now())
       <div class="card${i.under_review ? ' watch' : ''}">
         <img src="${i.thumbnail}?t=${Date.now()}" alt="${i.name}">
         <div class="nm">${i.name}</div>
-        <div class="mt"><span class="rr">${i.rarity}</span><span class="pr">${i.price} 코코</span></div>
+        <div class="mt"><span class="rr">${i.rarity}</span><span class="pr">${i.price} ${d.currency}</span></div>
         ${i.under_review ? '<div class="tag">검수 대상</div>' : ''}
       </div>`).join('');
   })
