@@ -90,9 +90,11 @@ class FigmaWebhook:
             with urlopen(request, timeout=20) as response:
                 return json.loads(response.read() or b"{}")
         except HTTPError as error:
+            detail = error.read(300).decode("utf-8", "replace")
             hint = {403: "토큰에 webhooks:write 권한이 있는지, 파일 편집 권한이 있는지 확인하세요.",
                     404: "이미 없는 웹훅이거나 파일을 볼 수 없습니다."}.get(error.code, "")
-            detail = error.read(300).decode("utf-8", "replace")
+            if "Upgrade to professional" in detail:
+                hint, detail = "무료 팀의 파일이라 웹훅을 쓸 수 없습니다. Professional 이상 팀이어야 합니다.", ""
             raise WebhookError(f"Figma 웹훅 요청 실패 (HTTP {error.code}) {hint} {detail}".strip()) from error
         except (OSError, URLError, HTTPException, ValueError) as error:
             raise WebhookError("Figma 웹훅 주소에 연결할 수 없습니다.") from error

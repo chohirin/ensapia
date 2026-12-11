@@ -5,7 +5,7 @@ param(
     [string]$FigmaFile = "UtFrb8g6uMJbH1ktMO07Ww",
     [string]$SlackChannel = "C0CR6B26YM9",
     [switch]$WithoutSlack,
-    [switch]$WithoutWebhook
+    [switch]$WithWebhook
 )
 
 function Read-Token([string]$Name, [string]$Label, [string]$Prefix) {
@@ -36,12 +36,13 @@ if (-not (Test-Path (Join-Path $UnityProject "Exports\shop\manifest.json"))) {
 $env:PYTHONIOENCODING = "utf-8"
 python unity_watch.py $UnityProject
 Read-Token "FIGMA_TOKEN" "Figma 토큰" "figd_"
-$options = @("review_server.py", "--figma-file", $FigmaFile, "--unity-project", $UnityProject, "--port", "8090")
+$options = @("review_server.py", "--figma-file", $FigmaFile, "--unity-project", $UnityProject, "--port", "8090", "--interval", "20")
 if (-not $WithoutSlack) {
     Read-Token "SLACK_BOT_TOKEN" "Slack 봇 토큰" "xoxb-"
     $options += @("--slack-channel", $SlackChannel, "--post-to-slack")
 }
-if (-not $WithoutWebhook) {
+# Figma 웹훅은 유료(Professional) 팀 파일에서만 된다. 기본은 20초마다 확인한다.
+if ($WithWebhook) {
     Install-Tunnel
     $options += "--figma-webhook"
 }
