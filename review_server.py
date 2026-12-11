@@ -12,10 +12,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from figma_client import FigmaClient
 from figma_watch import ApprovalWatch
+from notice_watch import NoticeWatch
 from review_ui import render_review, render_watch
 from review_history import record_inspection
 from review_inspection import inspect_release, mock_dir, read_sample
 from slack_publisher import SlackClient, SlackPublisher
+from unity_watch import UnityWatch, prepare_samples
 
 
 root_dir = Path(__file__).resolve().parent
@@ -84,13 +86,13 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if path == "/review.css":
             asset = root_dir / "review.css"
             content_type = "text/css; charset=utf-8"
-        elif path.startswith("/mock/") and path.endswith(".svg"):
+        elif path.startswith("/mock/") and path.endswith((".svg", ".png")):
             directory = self.watch.mock_dir if self.watch else mock_dir
             asset = (directory / path.removeprefix("/mock/")).resolve()
             if not asset.is_relative_to(directory):
                 self.send_error(404)
                 return
-            content_type = "image/svg+xml"
+            content_type = "image/png" if path.endswith(".png") else "image/svg+xml"
         else:
             self.send_error(404)
             return
@@ -116,12 +118,21 @@ def main():
     parser.add_argument("--samples", type=Path, default=mock_dir,
                         help="Figma 모드에서 사용할 샘플 JSON과 관측 SVG 폴더")
     parser.add_argument("--interval", type=int, default=60, help="자동 조회 간격(초)")
+    parser.add_argument("--unity-project", type=Path,
+                        help="상점 그림을 내보내는 Unity 프로젝트 폴더. 지정하면 관측 그림을 여기서 읽기")
+    parser.add_argument("--watch-notices", action="store_true",
+                        help="공식 사이트의 실제 공지를 감시해 달라진 것을 검수표 아래에 싣기")
+    parser.add_argument("--notice-interval", type=int, default=600, help="공지 조회 간격(초)")
     parser.add_argument("--port", type=int, default=8080)
     args = parser.parse_args()
     watch = None
     publisher = None
     if args.post_to_slack and not (args.figma_file and args.slack_channel and os.getenv("SLACK_BOT_TOKEN")):
         parser.error("--post-to-slack에는 --figma-file, --slack-channel과 SLACK_BOT_TOKEN이 필요합니다.")
+    if args.watch_notices and (not args.figma_file or args.notice_interval < 60):
+        parser.error("--watch-notices에는 --figma-file과 60초 이상의 조회 간격이 필요합니다.")
+    if args.unity_project and not (args.figma_file and args.unity_project.is_dir()):
+        parser.error("--unity-project에는 --figma-file과 실제로 있는 프로젝트 폴더가 필요합니다.")
     if args.figma_file:
         token = os.getenv("FIGMA_TOKEN")
         if not token or args.interval < 1:
@@ -129,6 +140,8 @@ def main():
         if args.slack_channel and not re.fullmatch(r"[CG][A-Z0-9]+", args.slack_channel):
             parser.error("--slack-channel에는 채널 ID 하나를 지정하세요.")
         directory = args.samples.resolve()
+        if args.unity_project:
+            directory = prepare_samples(directory, root_dir / ".integration" / "unity").resolve()
         change = read_sample("change.json", directory)
         fields = {"release_id": change["release_id"], "item_id": change["item"]["id"]}
         try:
@@ -142,6 +155,12 @@ def main():
         watch = ApprovalWatch(client, args.figma_file, change, root_dir / ".integration", directory,
                               prefix=prefix, card_name=card_name, layer_name=args.thumbnail_name,
                               approver_id=args.approver_id, channel_id=args.slack_channel)
+        if args.unity_project:
+            watch.unity_watch = UnityWatch(args.unity_project, directory, change["item"]["id"],
+                                           on_change=watch.observation_changed)
+        if args.watch_notices:
+            # 공지가 달라지면 재검사해 같은 Slack 메시지를 갱신한다. 게시한 표가 없으면 아무 일도 없다.
+            watch.notice_watch = NoticeWatch(root_dir / ".integration", on_change=watch.recheck)
         if args.post_to_slack:
             publisher = SlackPublisher(watch, SlackClient(os.environ["SLACK_BOT_TOKEN"]))
         print(f"승인 이름: {prefix}<페이지 이름> | 카드: {card_name}", flush=True)
@@ -152,6 +171,11 @@ def main():
         if watch:
             worker = threading.Thread(target=watch.run, args=(stop, args.interval), daemon=True)
             worker.start()
+        if watch and watch.unity_watch:
+            threading.Thread(target=watch.unity_watch.run, args=(stop,), daemon=True).start()
+        if watch and watch.notice_watch:
+            threading.Thread(target=watch.notice_watch.run, args=(stop, args.notice_interval),
+                             daemon=True).start()
         if publisher:
             threading.Thread(target=publisher.run, args=(stop,), daemon=True).start()
         print(f"http://127.0.0.1:{server.server_port}/review", flush=True)

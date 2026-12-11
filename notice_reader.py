@@ -51,6 +51,9 @@ record_path = Path(__file__).resolve().parent / "mock" / "notice-records.json"
 # 이미지 주소를 거치는 중간 서비스. 원본 주소를 꺼내 쓴다.
 proxy_prefix = re.compile(r"^https?://i\d\.wp\.com/")
 
+# 이미지를 못 읽었을 때 붙이는 이름. 내용이 바뀐 것과 섞이면 안 된다.
+unreadable_kind = "이미지 확인 불가"
+
 image_pattern = re.compile(r'<img[^>]+src="([^"]+)"')
 
 
@@ -117,6 +120,27 @@ def _cache_paths(origin: str) -> tuple[Path, Path]:
     return cache_dir / (key + ".bin"), cache_dir / (key + ".json")
 
 
+def archive_path(digest: str) -> Path:
+    """내용별 보관 자리. 주소별 캐시는 덮어쓰이므로 이전 그림은 여기서만 찾을 수 있다."""
+    return cache_dir / "by-digest" / (digest + ".bin")
+
+
+def _archive(raw: bytes) -> str:
+    """받은 그림을 내용별로 보관하고 해시를 돌려준다."""
+    digest = hashlib.sha256(raw).hexdigest()
+    path = archive_path(digest)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(raw)
+    return digest
+
+
+def read_archive(digest: str | None) -> bytes | None:
+    if not digest or not archive_path(digest).exists():
+        return None
+    return archive_path(digest).read_bytes()
+
+
 def _read_marks(stamp: Path) -> dict:
     if not stamp.exists():
         return {}
@@ -155,8 +179,7 @@ def observe_image(url: str, download=None) -> NoticeImage:
             if error.code == 304 and cached.exists():
                 # 서버가 안 바뀌었다고 답했다. 캐시를 쓰되 판정 근거는 서버의 답이다.
                 raw = cached.read_bytes()
-                return NoticeImage(origin, hashlib.sha256(raw).hexdigest(), len(raw),
-                                   marks.get("last_modified"))
+                return NoticeImage(origin, _archive(raw), len(raw), marks.get("last_modified"))
             # 서버가 답은 했다. 404 나 403 은 다시 물어도 같으므로 한 번에 끝낸다.
             return NoticeImage(origin, None, None, None, f"HTTPError: {error}")
         except (URLError, OSError) as error:
@@ -174,7 +197,7 @@ def observe_image(url: str, download=None) -> NoticeImage:
     )
     return NoticeImage(
         url=origin,
-        digest=hashlib.sha256(raw).hexdigest(),
+        digest=_archive(raw),
         size=len(raw),
         last_modified=last_modified,
     )
@@ -207,15 +230,20 @@ def load_records(path: Path = record_path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def save_records(notices, path: Path = record_path, checked_at: str | None = None) -> dict:
-    """관측 기록을 저장소에 남긴다. 이미지는 담지 않고 주소와 해시와 시각만 담는다."""
-    record = {
+def build_record(notices, checked_at: str | None = None, limit: int | None = None) -> dict:
+    """관측 기록을 만든다. 이미지는 담지 않고 주소와 해시와 시각만 담는다.
+
+    limit은 몇 건까지 읽으려 했는지다. 목록이 꽉 찼으면 그 뒤는 안 읽은 것이므로, 비교할 때
+    밀려난 공지와 내려간 공지를 가르는 데 쓴다.
+    """
+    return {
         "_comment": (
             "공식 정보 사이트에서 읽은 공지의 관측 기록이다. 공지 이미지 자체는 담지 않는다."
             " 저장소가 공개이므로 회사의 공지 이미지를 커밋하지 않는다. 검수에 필요한 것은"
             " 그림이 아니라 그림이 바뀌었는지이므로 주소와 해시와 시각만 남긴다."
         ),
         "checked_at": checked_at or datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+        "limit": limit,
         "notices": {
             str(notice.notice_id): {
                 "title": notice.title,
@@ -227,8 +255,38 @@ def save_records(notices, path: Path = record_path, checked_at: str | None = Non
             for notice in notices
         },
     }
+
+
+def write_record(record: dict, path: Path = record_path) -> None:
     path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def save_records(notices, path: Path = record_path, checked_at: str | None = None,
+                 limit: int | None = None) -> dict:
+    """관측 기록을 저장소에 남긴다."""
+    record = build_record(notices, checked_at, limit)
+    write_record(record, path)
     return record
+
+
+def keep_last_read(before: dict, after: dict) -> dict:
+    """이번에 못 읽은 이미지는 지난번에 읽은 값을 남긴 기록을 돌려준다."""
+    kept = json.loads(json.dumps(after))
+    for notice_id, notice in kept["notices"].items():
+        known = {image["url"]: image
+                 for image in before.get("notices", {}).get(notice_id, {}).get("images", [])
+                 if image.get("digest")}
+        notice["images"] = [image if image.get("digest") else known.get(image["url"], image)
+                            for image in notice["images"]]
+    return kept
+
+
+def _beyond_window(record: dict, published: str) -> bool:
+    """그 시각의 공지가 기록이 읽은 범위 밖인지 본다. 목록이 꽉 찼을 때만 범위 밖이 생긴다."""
+    notices, limit = record.get("notices", {}), record.get("limit")
+    if not limit or len(notices) < limit:
+        return False
+    return published < min(notice["published"] for notice in notices.values())
 
 
 def compare_records(before: dict, after: dict) -> list[dict]:
@@ -243,6 +301,8 @@ def compare_records(before: dict, after: dict) -> list[dict]:
     for notice_id, now in new.items():
         was = old.get(notice_id)
         if was is None:
+            if _beyond_window(before, now["published"]):
+                continue  # 새로 올라온 것이 아니라 전에 읽지 않은 범위에 있던 공지다
             findings.append({
                 "notice_id": notice_id,
                 "kind": "새 공지",
@@ -268,7 +328,16 @@ def compare_records(before: dict, after: dict) -> list[dict]:
                     "title": now["title"],
                     "reason": f"공지가 새 주소의 이미지를 가리킵니다. {url}",
                 })
-            elif previous.get("digest") != image.get("digest"):
+            elif not image.get("digest"):
+                findings.append({
+                    "notice_id": notice_id,
+                    "kind": unreadable_kind,
+                    "title": now["title"],
+                    "reason": f"이미지를 읽지 못해 바뀌었는지 모릅니다. {url} {image.get('error')}",
+                })
+            elif not previous.get("digest"):
+                continue  # 지난번에 못 읽었다. 견줄 기준이 없으므로 바뀌었다고 말하지 않는다
+            elif previous["digest"] != image["digest"]:
                 findings.append({
                     "notice_id": notice_id,
                     "kind": "이미지 덮어쓰기",
@@ -278,6 +347,8 @@ def compare_records(before: dict, after: dict) -> list[dict]:
                         f" 해시가 {str(previous.get('digest'))[:12]}에서"
                         f" {str(image.get('digest'))[:12]}로 바뀌었습니다."
                     ),
+                    "before_digest": previous["digest"],
+                    "after_digest": image["digest"],
                 })
         for url in old_images.keys() - new_images.keys():
             findings.append({
@@ -287,7 +358,7 @@ def compare_records(before: dict, after: dict) -> list[dict]:
                 "reason": f"공지가 더 이상 이 이미지를 가리키지 않습니다. {url}",
             })
     for notice_id, was in old.items():
-        if notice_id not in new:
+        if notice_id not in new and not _beyond_window(after, was["published"]):
             findings.append({
                 "notice_id": notice_id,
                 "kind": "공지 내려감",
@@ -303,7 +374,7 @@ if __name__ == "__main__":
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 5
     before = load_records()
     notices = read_notices(count)
-    after = save_records(notices)
+    after = save_records(notices, limit=count)
     print(f"공지 {len(notices)}건을 읽었습니다. 기록은 {record_path.name}에 남겼습니다.")
     for notice in notices:
         print(f"  {notice.published[:16]}  {notice.title[:44]}")

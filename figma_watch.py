@@ -48,6 +48,8 @@ class ApprovalWatch:
         self.approver_id = approver_id
         self.channel_id = channel_id
         self.mock_dir = mock_dir.resolve()
+        self.unity_watch = None  # Unity 내보내기 감시. 켜면 관측 그림이 Unity에서 온다.
+        self.notice_watch = None  # 실제 공지 감시. 켜지 않으면 인계에 싣지 않는다.
         identity = [file_key, change["release_id"], change["item"]["id"], prefix,
                     card_name, layer_name, approver_id, str(mock_dir.resolve())]
         key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
@@ -71,7 +73,11 @@ class ApprovalWatch:
         if not path.exists():
             with NamedTemporaryFile(dir=directory, delete=False) as temp:
                 temp.write(content)
-            Path(temp.name).replace(path)
+            try:
+                # 이름이 내용 해시라 먼저 온 쪽과 내용이 같다. Windows에서 덮어쓰면 읽던 쪽이 실패한다.
+                Path(temp.name).rename(path)
+            except FileExistsError:
+                Path(temp.name).unlink()
         return str(path.relative_to(self.mock_dir))
 
     def snapshot(self, version):
@@ -175,7 +181,9 @@ class ApprovalWatch:
                        file_key=self.file_key, channel_id=self.channel_id,
                        checked_at=inspection.checked_at, previous=previous, approved=approved,
                        change_summary=change["change_summary"], total=len(rows), counts=totals,
-                       rows=rows, observation_source="local_mock", agreement_status="미수집")
+                       rows=rows, observation_source="unity_project" if self.unity_watch else "local_mock",
+                       unity=self.unity_watch.latest() if self.unity_watch else None, agreement_status="미수집",
+                       notices=self.notice_watch.latest() if self.notice_watch else None)
         db.execute("INSERT INTO reports(version, inspection, handoff) VALUES (?, ?, ?)",
                    (approved["id"], json.dumps(asdict(inspection)), json.dumps(handoff)))
 
@@ -183,6 +191,34 @@ class ApprovalWatch:
         with connection(self.database, write=True) as db:
             if db.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
                 self.record(db, get_value(db, "previous"), get_value(db, "cursor"))
+
+    def observation_changed(self):
+        """관측 그림이 달라졌을 때 검사한다. 승인 기준을 아직 못 읽었으면 거짓을 돌려준다.
+
+        감시를 켠 뒤 새 승인이 없으면 이전 승인본을 모른다. 구버전이 남았는지 말하려면
+        필요하므로 승인 이력에서 바로 앞의 것을 찾아 둔다.
+        """
+        with connection(self.database) as db:
+            ready = get_value(db, "initialized")
+            cursor, previous = get_value(db, "cursor"), get_value(db, "previous")
+            reported = db.execute("SELECT 1 FROM reports LIMIT 1").fetchone()
+        if not ready or not cursor:
+            return False
+        if reported:
+            self.recheck()
+            return True
+        if previous is None:
+            versions = self.client.approvals(self.prefix, self.approver_id)
+            ids = [version["id"] for version in versions]
+            place = ids.index(cursor["id"]) if cursor["id"] in ids else 0
+            if place:
+                previous = self.snapshot(versions[place - 1])
+        with connection(self.database, write=True) as db:
+            if get_value(db, "cursor") != cursor:
+                return False  # 그사이 새 승인이 들어왔다. 다음 확인에서 새 기준으로 검사한다.
+            set_value(db, "previous", previous)
+            self.record(db, previous, cursor)
+        return True
 
     def baseline_matches(self, approved):
         """첫 승인 기준과 관측 복사본을 대조한다. 검사 및 게시 이력은 만들지 않는다."""

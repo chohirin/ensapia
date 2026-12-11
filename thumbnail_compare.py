@@ -10,14 +10,26 @@ from resvg_py import svg_to_bytes
 mock_dir = Path(__file__).resolve().parent / "mock"
 thumbnail_size = 256
 
+# Unity 같은 다른 도구가 뽑은 그림. 우리가 SVG를 그린 결과와 테두리 픽셀이 조금씩 다르다.
+raster_suffixes = (".png",)
+
+
+def is_raster(path: str | Path) -> bool:
+    return Path(path).suffix.lower() in raster_suffixes
+
 
 def render_image(path: str | Path) -> Image.Image:
-    """mock 폴더 기준 경로의 SVG를 고정 크기 RGBA 이미지로 렌더링한다.
+    """mock 폴더 기준 경로의 SVG나 PNG를 고정 크기 RGBA 이미지로 렌더링한다.
 
     판정과 영역 분석이 같은 그림을 보아야 하므로 렌더링은 이 함수 하나만 쓴다.
     두 벌로 두면 렌더 설정이 갈리는 순간 두 쪽의 판정이 서로 달라진다.
     """
     image_path = mock_dir / path
+    if is_raster(image_path):
+        with Image.open(image_path) as image:
+            return ImageOps.pad(
+                image.convert("RGBA"), (thumbnail_size, thumbnail_size), color=(0, 0, 0, 0)
+            )
     png = svg_to_bytes(
         svg_string=image_path.read_text(encoding="utf-8-sig"),
         resources_dir=str(image_path.parent),

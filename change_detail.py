@@ -24,12 +24,19 @@ from dataclasses import dataclass
 
 from PIL import Image
 
-from thumbnail_compare import render_image, thumbnail_size
+from thumbnail_compare import is_raster, render_image, thumbnail_size
 
 
 # 격자 한 칸의 한 변. 256을 16으로 나누어 16x16, 모두 256칸이 된다.
 # 칸을 더 잘게 쪼개면 위치를 더 정확히 말하지만 작은 흔들림에도 칸이 켜진다.
 cell_size = 16
+
+# 다른 도구가 그린 그림을 견줄 때 봐주는 범위. 달빛 모자 세 버전을 Figma가 뽑은 PNG와 우리가
+# 그린 SVG로 견주어 쟀다. 차이는 테두리에만 있었고 가장 큰 값이 40이었다. 8을 넘는 픽셀은
+# 한 칸(256픽셀)에 많아야 17개였다. 그래서 두 가지를 함께 본다. 크게 다른 픽셀이 조금이라도
+# 있거나, 살짝 다른 픽셀이 넓게 깔려 있으면 다른 칸이다. 뒤의 것은 색을 살짝 바꾼 경우를 잡는다.
+strong_gap, strong_pixels = 48, 2
+soft_gap, soft_share = 8, 24 / 256
 
 # 대표 색을 고를 때 세는 픽셀 수 상한. 큰 영역에서 색을 세는 비용을 막는다.
 color_sample_limit = 4000
@@ -86,6 +93,24 @@ def _cells(size: int, step: int) -> list[tuple[int, int, tuple[int, int, int, in
 
 def _crop_bytes(image: Image.Image, box: tuple[int, int, int, int]) -> bytes:
     return image.crop(box).tobytes()
+
+
+def cells_match(left: bytes, right: bytes) -> bool:
+    """다른 도구가 그린 두 칸이 같은 그림인지 본다. 테두리의 작은 차이는 봐준다."""
+    if left == right:
+        return True
+    strong = soft = 0
+    for start in range(0, len(left), 4):
+        gap = max(abs(left[start + channel] - right[start + channel]) for channel in range(4))
+        strong += gap > strong_gap
+        soft += gap > soft_gap
+    return strong <= strong_pixels and soft <= soft_share * (len(left) // 4)
+
+
+def images_match(left: Image.Image, right: Image.Image) -> bool:
+    """다른 도구가 그린 두 그림이 모든 칸에서 같은지 본다."""
+    return all(cells_match(_crop_bytes(left, box), _crop_bytes(right, box))
+               for _, _, box in _cells(left.width, cell_size))
 
 
 def color_name(pixel: tuple[int, ...]) -> str:
@@ -223,21 +248,26 @@ def analyse_images(
     observed: Image.Image,
     size: int = thumbnail_size,
     step: int = cell_size,
+    same=bytes.__eq__,
 ) -> Detail:
-    """세 이미지를 격자로 비교해 칸별 판정과 전체 상태를 만든다."""
+    """세 이미지를 격자로 비교해 칸별 판정과 전체 상태를 만든다.
+
+    same은 두 칸이 같은지 보는 함수다. 기본은 바이트가 똑같아야 같다. 다른 도구가 그린
+    그림을 견줄 때만 cells_match를 넘긴다.
+    """
     cells: list[Cell] = []
     for col, row, box in _cells(size, step):
         before = _crop_bytes(previous, box)
         after = _crop_bytes(approved, box)
         actual = _crop_bytes(observed, box)
-        if before == after:
+        if same(before, after):
             role = "무관"
-            state = "유지" if actual == after else "예상 밖 변경"
+            state = "유지" if same(actual, after) else "예상 밖 변경"
         else:
             role = "변경 대상"
-            if actual == after:
+            if same(actual, after):
                 state = "반영"
-            elif actual == before:
+            elif same(actual, before):
                 state = "잔존"
             else:
                 state = "불일치"
@@ -333,6 +363,7 @@ def analyse_paths(previous_path, approved_path, observed_path) -> Detail:
         render_image(previous_path),
         render_image(approved_path),
         render_image(observed_path),
+        same=cells_match if is_raster(observed_path) else bytes.__eq__,
     )
 
 

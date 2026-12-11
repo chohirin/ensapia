@@ -17,7 +17,7 @@ from datetime import datetime
 import change_detail
 import layer_compare
 import trigger
-from thumbnail_compare import compare_thumbnail, mock_dir
+from thumbnail_compare import compare_thumbnail, is_raster, mock_dir, render_image
 
 
 @dataclass
@@ -76,6 +76,16 @@ def _check_surfaces(locations):
     return surfaces
 
 
+def _raster_status(previous_path, approved_path, observed_path):
+    """PNG 관측본을 전체로 견준다. 그린 도구가 달라 완전히 같을 수 없으므로 허용 범위를 둔다."""
+    observed = render_image(observed_path)
+    if change_detail.images_match(observed, render_image(approved_path)):
+        return "match", "실제 썸네일이 허용 범위 안에서 현재 승인본과 일치합니다."
+    if change_detail.images_match(observed, render_image(previous_path)):
+        return "mismatch", "실제 썸네일이 허용 범위 안에서 이전 승인본과만 일치합니다."
+    return "review", "실제 썸네일이 이전 승인본과 현재 승인본 모두와 다릅니다."
+
+
 def _inspect_surface(slot, surface, change, directory=None):
     """한 위치를 두 방법으로 판정하고 결과를 하나로 합친다."""
     observed = surface["observed_path"]
@@ -86,6 +96,10 @@ def _inspect_surface(slot, surface, change, directory=None):
     pixel = compare_thumbnail(slot, previous_path, approved_path, observed_path)
     # 화면과 인계 데이터의 이미지 참조는 샘플 JSON 기준 상대 경로다.
     result = dict(pixel, observed_path=observed, approved_path=change["approved_path"])
+    readable = not (pixel["status"] == "review" and "비교할 수 없습니다" in pixel["reason"])
+    if readable and is_raster(observed):
+        pixel["status"], pixel["reason"] = _raster_status(previous_path, approved_path, observed_path)
+        result.update(status=pixel["status"], reason=pixel["reason"])
     result["label"] = surface["label"]
     result["pixel_status"] = pixel["status"]
     result["pixel_reason"] = pixel["reason"]
@@ -128,6 +142,10 @@ def _inspect_surface(slot, surface, change, directory=None):
         )
         result["status"] = "review"
         result["reason"] = "두 비교 방법의 판정이 어긋나 사람 확인이 필요합니다."
+
+    if is_raster(observed):
+        # PNG는 한 장으로 눌린 그림이라 레이어가 없다. 가려진 변경은 볼 수 없다.
+        return result
 
     # 겹쳐 누른 결과가 승인본과 같아도 레이어를 떼어 보면 다를 수 있다.
     # 그때는 반영 완료를 유지하지 않는다. 보이지 않는 차이를 찾은 것이므로

@@ -10,7 +10,12 @@ from urllib.request import Request, urlopen
 from uuid import uuid4
 
 from figma_watch import connection, get_value, set_value
+from notice_watch import summary_lines
 from review_ui import status_labels
+
+
+# Slack이 글 블록 하나에 받는 글자 수. 넘으면 메시지 전체가 거부된다.
+block_limit = 3000
 
 
 class SlackError(Exception):
@@ -108,17 +113,31 @@ def message_content(report, block_id):
         status = status_labels[row["status"]]
         fallback.append(f"{row['label']} · {status}")
         cells = [raw_cell(value) for value in (row["label"], row["owner"], status, row["reason"])]
-        cells.append(rich_link(row["evidence_url"], "위치 근거 (샘플)"))
+        source = ((report.get("unity") or {}).get("surfaces") or {}).get(row["slot"])
+        if source:
+            cells.append(raw_cell(source["error"] or source["asset_path"]))
+        else:
+            cells.append(rich_link(row["evidence_url"], "위치 근거 (샘플)"))
         rows.append(cells)
         if row["status"] != "match":
             notes.append(f"{row['label']} ({row['owner']}) · {row['reason']}")
-    notes.append("관측 입력은 게임의 로컬 mock입니다. 댓글·대화 합의는 미수집입니다.")
+            # 첫 줄은 판정 이유와 같다. 그다음이 가장 크게 어긋난 자리 설명이다.
+            notes += [f"  {line}" for line in (row.get("lines") or [])[1:2]]
+    if report.get("unity"):
+        notes.append(f"관측 입력은 연습용 Unity 프로젝트가 {report['unity']['exported_at']}에 내보낸 그림입니다."
+                     " 실제 게임이 아닙니다. 댓글·대화 합의는 미수집입니다.")
+    else:
+        notes.append("관측 입력은 게임의 로컬 mock입니다. 댓글·대화 합의는 미수집입니다.")
     blocks = [
         {"type": "section", "block_id": block_id, "text": {"type": "plain_text", "text": summary}},
         rich_link(approved["url"], "Figma 승인 썸네일 · " + approved["label"]),
         {"type": "table", "rows": rows, "column_settings": [{"is_wrapped": True}] * 5},
-        {"type": "section", "text": {"type": "plain_text", "text": "\n".join(notes)}},
+        {"type": "section", "text": {"type": "plain_text", "text": "\n".join(notes)[:block_limit]}},
     ]
+    notices = summary_lines(report.get("notices"))
+    if notices:
+        blocks.append({"type": "section",
+                       "text": {"type": "plain_text", "text": "\n".join(notices)[:block_limit]}})
     return {"text": "\n".join(fallback), "blocks": blocks}
 
 

@@ -14,13 +14,14 @@ python -m pytest -q
 `resvg-py`가 없으면 `layer_compare`가 임포트에서 막혀 테스트 다섯 묶음이 수집되지
 않는다. 테스트가 갑자기 다섯 개 에러로 끊기면 이것부터 본다.
 
-현재 133개가 통과한다. 이 숫자가 줄면 무언가 깨진 것이다.
+현재 160개가 통과한다. 이 숫자가 줄면 무언가 깨진 것이다.
 
 ## 지금 상태
 
 | 모듈 | 하는 일 | 실제 자료로 확인했는가 |
 |---|---|---|
 | `notice_reader` | 공지와 배너를 공개 API로 받는다 | 실제 공지 500건으로 확인 |
+| `notice_watch` | 공지 읽기, 바뀐 자리, 제목 결함을 이어 Slack 특이사항으로 넘긴다 | 실제 사이트 5건을 읽어 확인. 덮어쓰기는 실제 배너 두 장으로 재현. 실제 Slack 게시는 아직 |
 | `notice_region` | 두 그림에서 바뀐 자리만 집어낸다 | 실제 배너 두 장으로 확인 |
 | `notice_rules` | 공지 목록의 글만 읽고 결함을 잡는다 | 실제 500건에서 18건 적발 |
 | `screen_capture` | 게임 캡처를 전후로 견준다 | 실제 캡처 21장으로 확인 |
@@ -31,6 +32,35 @@ python -m pytest -q
 `game_probe`는 쓸 수 없는 길이다. AltTester는 라이선스와 디버그 빌드 둘 다 회사
 허락이 필요하고 받을 수 없다고 정리했다. 지우지 않고 둔 이유는 빌드가 생기면 바로
 붙는 자리이기 때문이다. 판정하는 쪽은 기록을 되읽는 껍데기로도 같은 결과를 낸다.
+
+## Figma와 Slack 연동에 이은 방법
+
+`main` 의 승인 감시와 Slack 게시에 맞췄다. 실행은 PR #9의 명령에 `--watch-notices` 를 더한다.
+
+```
+python review_server.py --figma-file "$FIGMA_FILE_KEY" --samples .integration/demo   --slack-channel "$DEV_CHANNEL_ID" --post-to-slack --watch-notices
+```
+
+- `--samples` 폴더의 `surfaces.json` 에 공지와 배너가 있어야 네 위치가 표에 나온다.
+- 공지와 배너의 표 판정은 샘플 이미지 기준이다. 실제 공지에서 찾은 변화는 표 아래에 따로
+  싣는다. 실제 공지를 승인 아이템에 이을 방법이 아직 없어서 섞지 않았다.
+- 공지가 달라지면 재검사가 돌고 같은 Slack 메시지가 갱신된다.
+
+## 연습용 Unity 상점
+
+`unity-shop` 이 원본이다. OneDrive 안에서 열면 임시 폴더까지 동기화되므로
+`%USERPROFILE%\UnityProjects\tracky-shop` 으로 복사해 Unity 6000.7.0f1 로 연다.
+
+1. 처음 열면 상점 화면(`Assets/Shop.unity`)과 아이템 여섯 개가 만들어진다.
+2. `Assets/Items/moonlight-hat/moonlight-hat` 을 골라 List Thumbnail 이나 Detail Thumbnail 을
+   바꾸고 저장하면 `Exports/shop` 으로 내보낸다.
+3. `run_unity_demo.ps1` 을 켜 두면 2초마다 읽어 Figma 승인본과 견주고 Slack 표를 갱신한다.
+
+Unity PNG는 우리가 그린 SVG와 테두리가 조금 다르다. 봐주는 범위와 잰 값은
+`change_detail.py` 의 `strong_gap` 위에 적어 두었다. 색은 한 채널이 9단계 이상 넓게 바뀌어야 잡힌다.
+
+아직 확인하지 못한 것: 실제 Unity 에디터 실행(스마트 앱 컨트롤이 Unity DLL을 막았다)과
+실제 Slack 게시. 앞의 것은 스크립트 컴파일 검사까지, 뒤의 것은 응답 대역까지만 했다.
 
 ## 아직 재지 않은 값
 
@@ -48,9 +78,10 @@ python -m pytest -q
 1. 한 화면에서 아무것도 건드리지 않고 연달아 세 장 캡처한다. 걷는 화면과 코코리움에서
    받으면 `device_capture.moving_boxes` 를 실제 자료로 잴 수 있다. 지금은 연속 프레임이
    없어 이 함수만 실측이 비어 있다.
-2. `review_inspection.required_slots` 의 두 위치 고정을 푼다. 공지와 배너를 검사 목록에
-   넣으려면 이것이 먼저다.
-3. `notice_rules`, `notice_region`, `screen_capture` 의 결과를 Slack 표로 잇는다.
+2. 실제 Slack 채널에 네 위치 표와 공지 특이사항을 한 번 게시해 본다. 지금은 Slack 응답
+   대역으로만 확인했다.
+3. `notice_region` 은 글자 한두 개 크기의 변경을 놓친다. 실제 배너에서 20x30 픽셀 변경은
+   스무 번 중 두 번만 잡혔다. 문턱을 실제 자료로 다시 정해야 한다.
 4. 공지 이미지 안에 글로 박힌 내용을 읽는 문제가 남아 있다. 틀린 공지와 틀린 읽기를
    가를 방법을 먼저 정하고 손댄다.
 

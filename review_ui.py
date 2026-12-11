@@ -7,6 +7,8 @@ from datetime import datetime
 from html import escape
 from urllib.parse import quote, urlencode
 
+from notice_watch import summary_lines
+
 
 status_labels = {
     "match": "반영 완료",
@@ -64,7 +66,7 @@ def render_surface(surface, result, previous_path, rarity_labels, checked_at):
         <footer class="evidence">
           <a href="{previous_url}">
             <img src="{previous_url}" alt="">이전 승인본</a>
-          <a href="{escape(surface['evidence_url'])}">위치 근거 (샘플)</a>
+          <a href="{escape(surface['evidence_url'])}">{escape(surface.get('evidence_label', '위치 근거 (샘플)'))}</a>
         </footer>
       </article>"""
 
@@ -128,6 +130,10 @@ def render_watch(watch, delivery=None):
         link = (f' · <a href="{escape(delivery["permalink"])}">Slack 결과표</a>'
                 if delivery["permalink"] else "")
         panel += f'<p>Slack {escape(delivery["channel"])} · {escape(state)}{link}</p>'
+    if watch.notice_watch:
+        lines = summary_lines(watch.notice_watch.latest()) or ["공지를 아직 확인하지 않았습니다."]
+        panel += ('<section aria-label="공지 감시"><h2>공지 감시</h2><ul>'
+                  + "".join(f"<li>{escape(line)}</li>" for line in lines) + "</ul></section>")
     if inspection:
         return render_review(inspection, history, panel)
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
