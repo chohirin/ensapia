@@ -1,11 +1,29 @@
-"""두 상점 위치의 비교 결과와 카탈로그를 HTML로 표시한다."""
+"""노출 위치별 비교 결과와 카탈로그를 HTML로 표시한다.
+
+위치 수는 고정하지 않고 검사 결과에 담긴 만큼 표시한다.
+"""
 
 from datetime import datetime
 from html import escape
 from urllib.parse import quote, urlencode
 
 
-status_labels = {"match": "반영 완료", "mismatch": "미반영", "review": "확인 필요"}
+status_labels = {
+    "match": "반영 완료",
+    "mismatch": "미반영",
+    "partial": "부분 반영",
+    "review": "확인 필요",
+    "pending": "판정 보류",
+}
+
+
+def render_lines(result):
+    """영역 분석이 만든 설명 문장과 특이사항을 목록으로 적는다."""
+    lines = list(result.get("lines") or [])[1:] + list(result.get("notes") or [])
+    if not lines:
+        return ""
+    items = "".join(f"<li>{escape(line)}</li>" for line in lines)
+    return f'<ul class="detail">{items}</ul>'
 
 
 def image_url(path, checked_at):
@@ -42,6 +60,7 @@ def render_surface(surface, result, previous_path, rarity_labels, checked_at):
         </header>
         <div class="comparison">{observed}{approved}</div>
         <p class="reason">{escape(result['reason'])}</p>
+        {render_lines(result)}
         <footer class="evidence">
           <a href="{previous_url}">
             <img src="{previous_url}" alt="">이전 승인본</a>

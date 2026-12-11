@@ -1,9 +1,22 @@
-"""브라우저와 독립적으로 두 위치를 검사하고 검사 당시의 데이터를 반환한다."""
+"""브라우저와 독립적으로 노출 위치를 검사하고 검사 당시의 데이터를 반환한다.
+
+검사 위치 수는 고정하지 않는다. surfaces.json이 주는 만큼 읽는다.
+위치마다 두 가지 방법으로 판정하고 결과가 어긋나면 특이사항으로 남긴다.
+
+    전체 픽셀 비교    이미지 전체가 승인본과 같은지 본다. 기존 공유 함수가 한다.
+    영역 분석        격자로 쪼개 칸마다 판정한다. 부분 반영을 여기서만 알 수 있다.
+
+두 방법이 어긋나는 것은 숨은 차이의 근거다. 한 방법만 쓰면 그 방법이 못 보는
+차이를 영원히 못 본다.
+"""
 
 import json
 from dataclasses import dataclass
 from datetime import datetime
 
+import change_detail
+import layer_compare
+import trigger
 from thumbnail_compare import compare_thumbnail, mock_dir
 
 
@@ -13,18 +26,118 @@ class Inspection:
     change: dict
     catalog: dict
     surfaces: dict
-    results: list[dict[str, str]]
+    results: list[dict]
+    event: trigger.Event
+    window: trigger.Window
 
 
-required_slots = ("shop-list", "shop-detail")
+# 반드시 있어야 하는 위치. 이 둘이 빠지면 검사 자체가 성립하지 않는다.
+# 나머지 위치는 surfaces.json에 적힌 만큼 읽으며 코드에 적지 않는다.
+core_slots = ("shop-list", "shop-detail")
+
+# 위치마다 있어야 하는 항목.
+required_fields = ("slot", "label", "observed_path")
+
+# 전체 픽셀 비교와 영역 분석이 어긋나도 설명이 되는 조합.
+# 전체 비교는 부분 반영을 모르므로 확인 필요로 보고한다. 이것은 어긋남이 아니다.
+explained_gaps = {("review", "partial")}
 
 
 def read_sample(name):
     return json.loads((mock_dir / name).read_text(encoding="utf-8"))
 
 
-def inspect_release():
-    """같은 배포의 두 위치를 다시 읽고, 위치별 비교 결과를 results에 담는다."""
+def _check_surfaces(locations):
+    """위치 목록이 검사에 쓸 만한지 본다. 위치 수는 보지 않는다."""
+    listed = locations["surfaces"]
+    if not listed:
+        raise ValueError("검사할 노출 위치가 없습니다.")
+    for surface in listed:
+        missing = [field for field in required_fields if not surface.get(field)]
+        if missing:
+            raise ValueError(f"노출 위치에 {', '.join(missing)} 항목이 없습니다.")
+    surfaces = {surface["slot"]: surface for surface in listed}
+    if len(surfaces) != len(listed):
+        raise ValueError("노출 위치의 slot이 중복됩니다.")
+    absent = [slot for slot in core_slots if slot not in surfaces]
+    if absent:
+        raise ValueError(f"필수 검사 위치 {', '.join(absent)}를 식별할 수 없습니다.")
+    return surfaces
+
+
+def _inspect_surface(slot, surface, change):
+    """한 위치를 두 방법으로 판정하고 결과를 하나로 합친다."""
+    pixel = compare_thumbnail(
+        slot, change["previous_path"], change["approved_path"], surface["observed_path"]
+    )
+    result = dict(pixel)
+    result["label"] = surface["label"]
+    result["pixel_status"] = pixel["status"]
+    result["pixel_reason"] = pixel["reason"]
+    result["notes"] = []
+
+    if pixel["status"] == "review" and "렌더링할 수 없어" in pixel["reason"]:
+        # 파일을 읽지 못한 경우다. 영역 분석도 같은 파일을 읽으므로 시도하지 않는다.
+        result["detail_status"] = None
+        result["lines"] = [pixel["reason"]]
+        return result
+    if pixel["status"] == "review" and "파일이 없어" in pixel["reason"]:
+        result["detail_status"] = None
+        result["lines"] = [pixel["reason"]]
+        return result
+
+    detail = change_detail.analyse_paths(
+        change["previous_path"], change["approved_path"], surface["observed_path"]
+    )
+    result["detail_status"] = detail.status
+    result["status"] = detail.status
+    result["reason"] = detail.reason
+    result["lines"] = list(change_detail.describe(detail))
+    result["areas"] = [
+        {
+            "state": area.state,
+            "where": area.where,
+            "box": list(area.box),
+            "cells": area.cells,
+            "left": area.left,
+            "right": area.right,
+        }
+        for area in detail.areas
+    ]
+    result["cell_counts"] = detail.counts
+    result["notes"].extend(detail.notes)
+
+    pair = (pixel["status"], detail.status)
+    if pixel["status"] != detail.status and pair not in explained_gaps:
+        result["notes"].append(
+            f"전체 픽셀 비교는 {pixel['status']}, 영역 분석은 {detail.status}로 어긋났습니다."
+            " 두 방법 중 하나가 놓치는 차이가 있다는 뜻이므로 사람 확인이 필요합니다."
+        )
+        result["status"] = "review"
+        result["reason"] = "두 비교 방법의 판정이 어긋나 사람 확인이 필요합니다."
+
+    # 겹쳐 누른 결과가 승인본과 같아도 레이어를 떼어 보면 다를 수 있다.
+    # 그때는 반영 완료를 유지하지 않는다. 보이지 않는 차이를 찾은 것이므로
+    # 무엇이 잘못됐는지 단정하지 않고 확인 필요로만 내린다.
+    hidden = layer_compare.check_hidden_change(
+        change["approved_path"], surface["observed_path"], result["status"] == "match"
+    )
+    result["layer_check"] = hidden
+    if hidden["hidden"]:
+        result["status"] = "review"
+        result["reason"] = hidden["reason"]
+        result["notes"].extend(hidden["notes"])
+    elif not hidden["checked"]:
+        result["notes"].append(hidden["reason"])
+    return result
+
+
+def inspect_release(event_name=None, grace=trigger.default_cache_grace):
+    """같은 배포의 모든 노출 위치를 다시 읽고 위치별 비교 결과를 results에 담는다.
+
+    event_name은 이번 검사를 시작한 사건이다. 같은 배포를 여러 시점에 검사하므로
+    배포를 시작시킨 사건과는 별개로 받는다. 주지 않으면 수동 재검사로 본다.
+    """
     change = read_sample("change.json")
     locations = read_sample("surfaces.json")
     catalog = read_sample("shop-catalog.json")
@@ -33,20 +146,21 @@ def inspect_release():
     if "thumbnail" not in change["changed_fields"]:
         raise ValueError("이 배포의 변경 필드에 썸네일이 없습니다.")
 
-    surfaces = {surface["slot"]: surface for surface in locations["surfaces"]}
-    if len(locations["surfaces"]) != len(required_slots) or surfaces.keys() != set(required_slots):
-        raise ValueError("필수 검사 위치 두 곳을 식별할 수 없습니다.")
+    surfaces = _check_surfaces(locations)
     targets = [item for item in catalog["items"] if item["under_review"]]
     if len(targets) != 1 or targets[0]["id"] != change["item"]["id"]:
         raise ValueError("카탈로그의 검수 대상과 배포 아이템이 일치하지 않습니다.")
     if targets[0]["thumbnail"] != surfaces["shop-list"]["observed_path"]:
         raise ValueError("카탈로그와 목록 검사 위치가 서로 다른 썸네일을 가리킵니다.")
 
-    results = [
-        compare_thumbnail(
-            slot, change["previous_path"], change["approved_path"], surfaces[slot]["observed_path"]
-        )
-        for slot in required_slots
-    ]
     checked_at = datetime.now().astimezone().isoformat(timespec="microseconds")
-    return Inspection(checked_at, change, catalog, surfaces, results)
+    event = trigger.resolve_event(event_name)
+    window = trigger.cache_window(change.get("published_at"), checked_at, grace)
+
+    results = []
+    for surface in locations["surfaces"]:
+        slot = surface["slot"]
+        result = _inspect_surface(slot, surface, change)
+        results.append(trigger.apply_window(result, event, window))
+
+    return Inspection(checked_at, change, catalog, surfaces, results, event, window)

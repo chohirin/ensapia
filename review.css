@@ -43,6 +43,13 @@ h2 { font-size: 21px; letter-spacing: -.045em; }
 .mismatch { background: #fff0df; color: #954510; }
 .match { background: #e3f4ed; color: #1c6953; }
 .review { background: #eeebf7; color: var(--accent); }
+/* 부분 반영은 일부만 들어간 상태다. 미반영보다 덜 급하지만 반영 완료는 아니다. */
+.partial { background: #fdf3d6; color: #7a5806; }
+/* 판정 보류는 아직 판정할 때가 아니라는 뜻이다. 결과가 아니므로 색을 죽인다. */
+.pending { background: #edeef2; color: #55596b; }
+/* 영역 분석 설명. 어디가 어떻게 달라졌는지 한 줄씩 적는다. */
+.detail { margin: 10px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.75; color: #4a4d5e; }
+.detail li + li { margin-top: 3px; }
 .comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
 figcaption { font-size: 13px; font-weight: 650; margin-bottom: 6px; }
 figure img { display: block; width: 100%; height: clamp(116px, 15vw, 172px); object-fit: contain; background: #f3f1fa; border-radius: 8px; }

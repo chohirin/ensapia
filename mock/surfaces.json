@@ -1,9 +1,11 @@
 {
+  "_comment": "검사할 노출 위치 목록. 코드는 위치 수를 고정하지 않고 여기 적힌 만큼 읽는다. kind가 static인 위치만 픽셀 비교가 성립한다.",
   "release_id": "2026-12-10-moonlight-hat",
   "surfaces": [
     {
       "slot": "shop-list",
       "label": "상점 목록",
+      "kind": "static",
       "owner": "@paekseunghoon",
       "observed_path": "observed/shop-list.svg",
       "rarity": "SR",
@@ -12,10 +14,29 @@
     {
       "slot": "shop-detail",
       "label": "상점 상세",
+      "kind": "static",
       "owner": "@yerin-lab",
       "observed_path": "observed/shop-detail.svg",
       "rarity": "SR",
       "evidence_url": "https://mock.pokecolo-twin.example/shop/moonlight-hat"
+    },
+    {
+      "slot": "notice",
+      "label": "공지",
+      "kind": "static",
+      "owner": "@chohyerin",
+      "observed_path": "observed/notice.svg",
+      "rarity": "SR",
+      "evidence_url": "https://mock.pokecolo-twin.example/notice/2026-12-10"
+    },
+    {
+      "slot": "banner",
+      "label": "배너",
+      "kind": "static",
+      "owner": "@chohyerin",
+      "observed_path": "observed/banner.svg",
+      "rarity": "SR",
+      "evidence_url": "https://mock.pokecolo-twin.example/banner/moonlight-hat"
     }
   ]
 }

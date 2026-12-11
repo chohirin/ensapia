@@ -1,5 +1,5 @@
 {
-  "_comment": "테스트의 기대값으로만 사용한다. 판정은 compare_thumbnail이 이미지 내용으로 계산한다.",
+  "_comment": "테스트의 기대값으로만 사용한다. 판정은 코드가 이미지 내용으로 계산한다. initial 과 after_replace 의 status 는 전체 픽셀 비교인 compare_thumbnail 의 결과다. area_analysis 의 status 는 격자로 쪼개는 영역 분석의 결과이며 둘은 다른 값일 수 있다. 전체 비교는 부분 반영을 구별하지 못하고 확인 필요로 보고한다.",
   "release_id": "2026-12-10-moonlight-hat",
   "initial": {
     "shop-list": {
@@ -15,6 +15,22 @@
       "observed_path": "observed/shop-detail.svg",
       "approved_path": "hat-v2.svg",
       "reason_contains": "현재 승인본"
+    },
+    "notice": {
+      "status": "review",
+      "display": "확인 필요",
+      "observed_path": "observed/notice.svg",
+      "approved_path": "hat-v2.svg",
+      "reason_contains": "이전 승인본과 현재 승인본 모두와 다릅니다",
+      "note": "전체 픽셀 비교로는 확인 필요다. 초승달은 반영되었고 이전 별이 남아 있어 두 승인본 어느 쪽과도 같지 않다."
+    },
+    "banner": {
+      "status": "review",
+      "display": "확인 필요",
+      "observed_path": "observed/banner.svg",
+      "approved_path": "hat-v2.svg",
+      "reason_contains": "이전 승인본과 현재 승인본 모두와 다릅니다",
+      "note": "초승달 색이 승인본과 한 단계 다르다. 사람 눈으로는 구별하기 어렵다."
     }
   },
   "after_replace": {
@@ -31,6 +47,22 @@
       "observed_path": "observed/shop-detail.svg",
       "approved_path": "hat-v2.svg",
       "reason_contains": "현재 승인본"
+    },
+    "notice": {
+      "status": "review",
+      "display": "확인 필요",
+      "observed_path": "observed/notice.svg",
+      "approved_path": "hat-v2.svg",
+      "reason_contains": "이전 승인본과 현재 승인본 모두와 다릅니다",
+      "note": "전체 픽셀 비교로는 확인 필요다. 초승달은 반영되었고 이전 별이 남아 있어 두 승인본 어느 쪽과도 같지 않다."
+    },
+    "banner": {
+      "status": "review",
+      "display": "확인 필요",
+      "observed_path": "observed/banner.svg",
+      "approved_path": "hat-v2.svg",
+      "reason_contains": "이전 승인본과 현재 승인본 모두와 다릅니다",
+      "note": "초승달 색이 승인본과 한 단계 다르다. 사람 눈으로는 구별하기 어렵다."
     }
   },
   "cases": {
@@ -62,13 +94,82 @@
       "observed_path": "cases/offcanvas.svg",
       "status": "match",
       "display": "반영 완료",
-      "note": "알려진 오판이다. 승인본 바깥에 요소를 그려두면 256 픽셀 렌더에서 잘려 승인본과 픽셀이 같아진다. 파일은 승인본과 다른데 반영 완료가 된다. 현재 동작을 고정해 두는 케이스이며 맞는 판정이라는 뜻이 아니다. LIMITS.md 를 함께 본다."
+      "note": "전체 픽셀 비교만으로는 오판이다. 승인본 바깥에 요소를 그려두면 보이는 영역 렌더에서 잘려 픽셀이 같아지므로 파일이 달라도 반영 완료가 된다. 이 status 는 전체 픽셀 비교의 결과를 고정한 값이며 맞는 판정이라는 뜻이 아니다. 레이어를 한 장씩 비교하면 실제에만 있는 레이어로 잡히며 검사 전체로는 확인 필요가 된다. LIMITS.md 를 함께 본다."
     },
     "tiny_color": {
       "observed_path": "cases/tiny-color.svg",
       "status": "review",
       "display": "확인 필요",
       "note": "사람이 구분할 수 없는 차이도 확인 필요로 넘어간다는 것을 보여주는 케이스다. 달 색을 1단계만 바꿨다. 애매하면 사람에게 넘긴다는 규칙이 지켜지는지 확인한다."
+    },
+    "occluded": {
+      "observed_path": "cases/occluded.svg",
+      "status": "match",
+      "display": "반영 완료",
+      "note": "가려진 변경이다. 장식 원 뒤에 더 작은 원을 끼워 앞 레이어가 완전히 덮게 두었다. 파일은 승인본과 다르고 겹쳐 누른 결과는 같다. 포켓트윈의 아이템이 여러 레이어를 겹쳐 그리므로 실제로 일어날 수 있는 형태다. 이 status 는 전체 픽셀 비교의 결과이며 맞는 판정이라는 뜻이 아니다. 레이어를 한 장씩 비교하면 끼어든 레이어로 잡힌다."
+    }
+  },
+  "area_analysis": {
+    "_comment": "영역 분석의 기대값이다. 전체 픽셀 비교가 구별하지 못하는 부분 반영이 여기서 나온다. lines_contain 은 설명 문장에 반드시 들어가야 하는 조각이다.",
+    "shop-list": {
+      "status": "mismatch",
+      "display": "미반영",
+      "note": "변경 대상 영역 전체가 이전 승인본으로 남아 있다.",
+      "lines_contain": [
+        "전체가 이전 승인본으로",
+        "승인본은"
+      ]
+    },
+    "shop-detail": {
+      "status": "match",
+      "display": "반영 완료",
+      "note": "변경 대상 영역 전체가 현재 승인본과 일치한다.",
+      "lines_contain": [
+        "전체가 현재 승인본과 일치",
+        "바뀌었습니다"
+      ]
+    },
+    "notice": {
+      "status": "partial",
+      "display": "부분 반영",
+      "note": "초승달은 들어갔는데 이전 별을 지우지 않았다. 미처 바꾸지 못한 부분이 남은 경우이며 전체 픽셀 비교로는 확인 필요와 구별되지 않는다.",
+      "lines_contain": [
+        "칸만 반영되고",
+        "바뀌지 않았습니다"
+      ]
+    },
+    "banner": {
+      "status": "review",
+      "display": "확인 필요",
+      "note": "초승달 색이 두 승인본 어느 쪽과도 다르다. 실서비스에서는 압축이나 내보내기 설정이 같은 결과를 만들 수 있으므로 이 판정만으로 사고라고 단정하지 않는다.",
+      "lines_contain": [
+        "어느 쪽과도 달라",
+        "승인본과 다릅니다"
+      ]
+    }
+  },
+  "layer_check": {
+    "_comment": "레이어를 한 장씩 떼어 비교한 결과의 기대값이다. hidden 이 참이면 겹쳐 누른 결과는 승인본과 같은데 레이어는 다른 경우이며 반영 완료를 유지하지 않는다.",
+    "occluded": {
+      "observed_path": "cases/occluded.svg",
+      "hidden": true,
+      "note": "끼어든 레이어가 앞 레이어에 완전히 덮였다."
+    },
+    "offcanvas": {
+      "observed_path": "cases/offcanvas.svg",
+      "hidden": true,
+      "note": "실제에만 있는 레이어이며 혼자 그리면 보이지 않는다."
+    },
+    "renamed": {
+      "observed_path": "cases/renamed.svg",
+      "hidden": false,
+      "note": "그림이 같은 복사본이다. 헛경보가 나지 않아야 한다."
+    },
+    "broken": {
+      "observed_path": "cases/broken.svg",
+      "hidden": false,
+      "checked": false,
+      "note": "읽지 못했으므로 통과로 넘기지 않고 못 읽었다고 적는다."
     }
   }
 }
