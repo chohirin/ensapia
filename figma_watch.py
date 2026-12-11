@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sqlite3
+import threading
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -48,6 +49,10 @@ class ApprovalWatch:
         self.approver_id = approver_id
         self.channel_id = channel_id
         self.mock_dir = mock_dir.resolve()
+        self.push_ready = False  # 웹훅으로 신호를 한 번이라도 받았는지
+        self.poll_note = "Figma를 주기적으로 확인합니다."
+        self._wake = threading.Event()
+        self._awaited = None
         self.unity_watch = None  # Unity 내보내기 감시. 켜면 관측 그림이 Unity에서 온다.
         self.notice_watch = None  # 실제 공지 감시. 켜지 않으면 인계에 싣지 않는다.
         identity = [file_key, change["release_id"], change["item"]["id"], prefix,
@@ -246,15 +251,43 @@ class ApprovalWatch:
         history = [(run.checked_at, run.results) for run in inspections]
         return pages, cursor, error, inspections[0] if inspections else None, history
 
+    def notify(self, version_id):
+        """새 승인 알림을 받았다. 다음 조회를 기다리지 않고 바로 확인하게 한다."""
+        self._awaited = version_id
+        self._wake.set()
+
+    def _catch_up(self, stop):
+        """알림이 버전 목록보다 먼저 올 수 있다. 그 버전이 보일 때까지 잠깐 다시 확인한다."""
+        awaited, self._awaited = self._awaited, None
+        for _ in range(3):
+            if not awaited:
+                return
+            with connection(self.database) as db:
+                if db.execute("SELECT 1 FROM approvals WHERE id=?", (awaited,)).fetchone():
+                    return
+            if stop.wait(5):
+                return
+            self.poll()
+
+    def _pause(self, stop, interval):
+        """다음 조회까지 쉰다. 웹훅이 살아 있으면 놓친 알림에 대비한 확인만 드물게 한다."""
+        waited = 0
+        while not stop.is_set() and waited < (max(interval, 600) if self.push_ready else interval):
+            if self._wake.wait(1):
+                return
+            waited += 1
+
     def run(self, stop, interval):
         while not stop.is_set():
-            delay = interval
+            self._wake.clear()
             try:
                 self.poll()
+                self._catch_up(stop)
             except (FigmaError, OSError, ValueError, KeyError, sqlite3.Error) as error:
                 message = f"확인 필요 · {error}"
                 print(message, flush=True)
                 with connection(self.database, write=True) as db:
                     set_value(db, "error", message)
-                delay = max(interval, getattr(error, "retry_after", 0))
-            stop.wait(delay)
+                stop.wait(max(interval, getattr(error, "retry_after", 0)))
+            else:
+                self._pause(stop, interval)

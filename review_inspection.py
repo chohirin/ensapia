@@ -11,12 +11,13 @@
 """
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 
 import change_detail
 import layer_compare
 import trigger
+from feature_review import inspect_feature, pending
 from thumbnail_compare import compare_thumbnail, is_raster, mock_dir, render_image
 
 
@@ -31,6 +32,7 @@ class Inspection:
     # 막히므로 사전으로 담는다. 이 두 항목이 없던 때 저장한 기록도 읽혀야 해서 기본값을 둔다.
     event: dict | None = None
     window: dict | None = None
+    traces: dict = field(default_factory=dict)
 
 
 # 반드시 있어야 하는 위치. 이 둘이 빠지면 검사 자체가 성립하지 않는다.
@@ -135,7 +137,11 @@ def _inspect_surface(slot, surface, change, directory=None):
     result["notes"].extend(detail.notes)
 
     pair = (pixel["status"], detail.status)
-    if pixel["status"] != detail.status and pair not in explained_gaps:
+    outside = pair == ("review", "match") and "기본 보기" in pixel["reason"]
+    if outside:
+        # 보이는 영역은 같고 넓힌 보기에서만 다르다. 영역 분석은 보이는 곳만 보므로 어긋남이 아니다.
+        result["status"], result["reason"] = "review", pixel["reason"]
+    elif pixel["status"] != detail.status and pair not in explained_gaps:
         result["notes"].append(
             f"전체 픽셀 비교는 {pixel['status']}, 영역 분석은 {detail.status}로 어긋났습니다."
             " 두 방법 중 하나가 놓치는 차이가 있다는 뜻이므로 사람 확인이 필요합니다."
@@ -151,7 +157,7 @@ def _inspect_surface(slot, surface, change, directory=None):
     # 그때는 반영 완료를 유지하지 않는다. 보이지 않는 차이를 찾은 것이므로
     # 무엇이 잘못됐는지 단정하지 않고 확인 필요로만 내린다.
     hidden = layer_compare.check_hidden_change(
-        approved_path, observed_path, result["status"] == "match"
+        approved_path, observed_path, result["status"] == "match" or outside
     )
     result["layer_check"] = hidden
     if hidden["hidden"]:
@@ -161,6 +167,51 @@ def _inspect_surface(slot, surface, change, directory=None):
     elif not hidden["checked"]:
         result["notes"].append(hidden["reason"])
     return result
+
+
+def _with_verdict(result, verdict):
+    """부위 재검사의 판정을 위치 결과에 덮는다. 전체 비교의 설명은 근거의 최초 비교에 남는다."""
+    merged = {**result, **verdict}
+    merged["lines"] = [merged["reason"]]
+    merged["areas"] = []
+    return merged
+
+
+def _review_parts(slot, surface, change, directory, result):
+    """적용 범위와 변경 부위 근거가 있으면 다시 판정한다. 범위에서 뺀 위치는 결과가 None이다."""
+    targets = change.get("feature_targets", {})
+    if "scope" in change:
+        scope = change["scope"].get(slot, {})
+        sources = [scope.get("request"), scope.get("composition")]
+        verified = all(isinstance(s, str) and s.strip() for s in sources)
+        if verified and scope.get("state") == "excluded":
+            return None, dict(excluded=True, reason="⑥ 적용 제외 · " + " / ".join(sources))
+        if not verified or scope.get("state") != "required":
+            status, reason = pending(6, "변경 요청과 구성표에서 이 위치의 필수 여부를 확인해야 합니다.")
+            return _with_verdict(result, dict(status=status, reason=reason)), {}
+        if scope.get("variants") is not None:
+            return _review_variants(slot, surface, change, directory, result, scope["variants"])
+    if slot not in targets:
+        return result, {}
+    row, trace = inspect_feature(change, slot, surface, targets[slot], directory, result)
+    return _with_verdict(result, row), trace
+
+
+def _review_variants(slot, surface, change, directory, result, variants):
+    """필수 색상을 모두 검사하고 가장 나쁜 판정을 그 위치의 결과로 쓴다."""
+    if not (isinstance(variants, list) and variants and all(isinstance(v, str) and v for v in variants)):
+        return _with_verdict(result, dict(status="review", reason="⑥ 필수 색상 상품 목록을 확인해야 합니다.")), {}
+    specs = change.get("feature_targets", {}).get(slot, {}).get("variants", {})
+    rows, traces = {}, {}
+    for variant in dict.fromkeys(variants):
+        if variant not in specs:
+            rows[variant] = dict(status="review", reason=f"⑥ {variant} 상품의 승인 부위와 관측이 필요합니다.")
+            continue
+        rows[variant], traces[variant] = inspect_feature(
+            change, slot, surface, dict(specs[variant], variant=variant), directory, result)
+    worst = max(rows.values(), key=lambda row: ("match", "review", "mismatch").index(row["status"]))
+    detail = " / ".join(f"{variant} {row['reason']}" for variant, row in rows.items())
+    return _with_verdict(result, dict(worst, reason="⑥ 색상별 검수 · " + detail)), traces
 
 
 def inspect_release(change=None, directory=None, *, event_name=None,
@@ -194,10 +245,15 @@ def inspect_release(change=None, directory=None, *, event_name=None,
     window = trigger.cache_window(change.get("published_at"), checked_at, grace)
 
     results = []
+    traces = {}
     for surface in locations["surfaces"]:
         slot = surface["slot"]
         result = _inspect_surface(slot, surface, change, directory)
-        results.append(trigger.apply_window(result, event, window))
+        result, trace = _review_parts(slot, surface, change, directory or mock_dir, result)
+        if trace:
+            traces[slot] = trace
+        if result is not None:
+            results.append(trigger.apply_window(result, event, window))
 
     return Inspection(checked_at, change, catalog, surfaces, results,
-                      asdict(event), _plain_window(window))
+                      asdict(event), _plain_window(window), traces)

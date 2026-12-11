@@ -44,7 +44,21 @@ def render_figure(path, caption, label, checked_at):
         </figure>"""
 
 
-def render_surface(surface, result, previous_path, rarity_labels, checked_at):
+def render_trace(trace):
+    if not trace:
+        return ""
+    if "initial" not in trace:
+        return "".join(render_trace(value) for value in trace.values() if isinstance(value, dict))
+    initial = trace["initial"]
+    rows = [f"<li>최초 전체 비교 · {status_labels[initial['status']]} · {escape(initial['reason'])}</li>"]
+    for attempt in trace["attempts"]:
+        source = attempt["observation"].get("path") or "경로 미확인"
+        rows.append(f"<li>{escape(str(source))} · {status_labels[attempt['status']]} · "
+                    f"{escape(attempt['reason'])}</li>")
+    return "<details><summary>변경 부위 재확인 근거</summary><ol>" + "".join(rows) + "</ol></details>"
+
+
+def render_surface(surface, result, previous_path, rarity_labels, checked_at, trace=None):
     label = surface["label"]
     status = result["status"]
     observed = render_figure(result["observed_path"], "실제 썸네일", label, checked_at)
@@ -63,6 +77,7 @@ def render_surface(surface, result, previous_path, rarity_labels, checked_at):
         <div class="comparison">{observed}{approved}</div>
         <p class="reason">{escape(result['reason'])}</p>
         {render_lines(result)}
+        {render_trace(trace)}
         <footer class="evidence">
           <a href="{previous_url}">
             <img src="{previous_url}" alt="">이전 승인본</a>
@@ -87,17 +102,20 @@ def render_catalog_item(item, catalog, checked_at):
 
 def render_history(history, surfaces):
     entries = []
-    for checked_at, results in history:
+    for checked_at, results, *evidence in history:
         cells = []
         by_slot = {result["slot"]: result for result in results}
         for slot in surfaces:
+            trace = evidence[0].get(slot, {}) if evidence else {}
             result = by_slot.get(slot)
             if result is None:
-                # 위치를 늘리기 전에 남긴 이력이다. 빈칸으로 두면 검사한 것처럼 보인다.
-                cells.append("<td><strong>검사 안 함</strong></td>")
+                # 범위에서 뺀 위치는 이유를 적는다. 근거가 없으면 위치를 늘리기 전에 남긴 이력이다.
+                excluded = trace.get("reason") if trace.get("excluded") else None
+                cells.append(f"<td>{escape(excluded)}</td>" if excluded
+                             else "<td><strong>검사 안 함</strong></td>")
                 continue
             status = status_labels[result["status"]]
-            cells.append(f"<td><strong>{status}</strong><br>{escape(result['reason'])}</td>")
+            cells.append(f"<td><strong>{status}</strong><br>{escape(result['reason'])}{render_trace(trace)}</td>")
         local_time = datetime.fromisoformat(checked_at).strftime("%Y-%m-%d %H:%M:%S.%f")
         entries.append(
             f'<tr><th scope="row"><time datetime="{escape(checked_at)}">{local_time}</time></th>'
@@ -121,7 +139,7 @@ def render_watch(watch, delivery=None):
                if approved else "기준 버전을 기다리는 중")
     problem = f'<p role="alert">{escape(error)}</p>' if error else ""
     panel = (f'<section aria-label="Figma 감시"><h2>Figma 감시</h2>'
-             f'<p>최근 승인 {version}</p>{problem}<ul>{entries}</ul></section>')
+             f'<p>최근 승인 {version}</p><p>{"승인 알림 연결됨" if watch.push_ready else escape(watch.poll_note)}</p>{problem}<ul>{entries}</ul></section>')
     if approved and not inspection and not approved.get("input_error"):
         matched, total = watch.baseline_matches(approved)
         panel += f'<p>시작 기준 · 최근 승인본과 관측 이미지 일치 {matched}/{total}</p>'
@@ -147,13 +165,16 @@ def render_review(inspection, history, watch_panel=""):
     results, checked_at = inspection.results, inspection.checked_at
     cards = "".join(
         render_surface(inspection.surfaces[result["slot"]], result, change["previous_path"],
-                       catalog["rarity_labels"], checked_at)
+                       catalog["rarity_labels"], checked_at, inspection.traces.get(result["slot"]))
         for result in results
     )
     items = "".join(render_catalog_item(item, catalog, checked_at) for item in catalog["items"])
     matched = sum(result["status"] == "match" for result in results)
     total = len(results)
-    progress_label = "전체 반영 완료" if matched == total else "반영 완료 위치"
+    progress_label = "전체 반영 완료" if total and matched == total else "반영 완료 위치"
+    for slot, trace in inspection.traces.items():
+        if trace.get("excluded"):
+            cards += f"<p>{escape(inspection.surfaces[slot]['label'])} · {escape(trace['reason'])}</p>"
     name = escape(change["item"]["name"])
     return f"""<!doctype html>
 <html lang="ko">

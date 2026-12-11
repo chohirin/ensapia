@@ -159,10 +159,9 @@ class SurfaceScanTests(unittest.TestCase):
     def test_hidden_layer_change_is_caught(self):
         """합성 결과가 같아도 레이어가 다르면 반영 완료를 유지하지 않는지 본다."""
         approved = self.change["approved_path"]
-        pixel_same = thumbnail_compare.compare_thumbnail(
-            "shop-list", self.change["previous_path"], approved, "cases/occluded.svg"
-        )
-        self.assertEqual(pixel_same["status"], "match", "합성 결과는 승인본과 같아야 한다")
+        self.assertEqual(thumbnail_compare.render_view(approved).tobytes(),
+                         thumbnail_compare.render_view("cases/occluded.svg").tobytes(),
+                         "합성 결과는 승인본과 같아야 한다")
         checked = layer_compare.check_hidden_change(approved, "cases/occluded.svg", True)
         self.assertTrue(checked["hidden"])
         self.assertIn("보이지 않는", checked["reason"])

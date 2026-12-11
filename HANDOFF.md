@@ -14,7 +14,8 @@ python -m pytest -q
 `resvg-py`가 없으면 `layer_compare`가 임포트에서 막혀 테스트 다섯 묶음이 수집되지
 않는다. 테스트가 갑자기 다섯 개 에러로 끊기면 이것부터 본다.
 
-현재 160개가 통과한다. 이 숫자가 줄면 무언가 깨진 것이다.
+현재 176개다. 이 숫자가 줄면 무언가 깨진 것이다. `test_slack_publisher.py` 의
+`same_message` 테스트는 게시기 두 개를 동시에 돌려 가끔 실패한다. 실제로는 하나만 켠다.
 
 ## 지금 상태
 
@@ -59,8 +60,25 @@ python review_server.py --figma-file "$FIGMA_FILE_KEY" --samples .integration/de
 Unity PNG는 우리가 그린 SVG와 테두리가 조금 다르다. 봐주는 범위와 잰 값은
 `change_detail.py` 의 `strong_gap` 위에 적어 두었다. 색은 한 채널이 9단계 이상 넓게 바뀌어야 잡힌다.
 
-아직 확인하지 못한 것: 실제 Unity 에디터 실행(스마트 앱 컨트롤이 Unity DLL을 막았다)과
-실제 Slack 게시. 앞의 것은 스크립트 컴파일 검사까지, 뒤의 것은 응답 대역까지만 했다.
+실제 Unity 에디터에서 모자를 바꿔 저장했고 실제 Figma 승인본 v3 와 견주어 목록은 반영 완료,
+상세는 미반영이 나왔다. 실제 Slack 게시는 아직 응답 대역으로만 확인했다.
+
+## 승인 즉시 검사
+
+`--figma-webhook` 을 켜면 Figma에 웹훅을 등록하고 승인 알림이 오는 즉시 검사한다.
+`run_unity_demo.ps1` 은 기본으로 켠다. 끄려면 `-WithoutWebhook` 을 붙인다.
+
+- 토큰에 `webhooks:write` 권한이 있고 토큰 주인이 파일을 편집할 수 있어야 한다.
+- 알림을 받을 임시 인터넷 주소는 `cloudflared` 가 만든다. 검수 화면은 이 주소로 보이지 않는다.
+- 등록에 실패하거나 주소가 끊기면 60초마다 확인한다. 연결된 동안에도 10분마다 한 번 확인한다.
+- 끝낼 때 웹훅을 지운다. 창을 그냥 닫았으면 다음 실행 때 지운다.
+
+임시 주소를 거쳐 모의 알림이 들어오는 것까지 확인했다. 실제 Figma가 보낸 알림은 아직이다.
+
+## 변경 부위 재검사와 합친 방법
+
+PR #10 의 `feature_review` 는 위치별 칸 비교 뒤에 돈다. `change.json` 에 `feature_targets` 나
+`scope` 가 있을 때만 쓰인다. Unity 내보내기는 이 값을 만들지 않는다.
 
 ## 아직 재지 않은 값
 
@@ -98,7 +116,7 @@ Unity PNG는 우리가 그린 SVG와 테두리가 조금 다르다. 봐주는 �
 
 ## 팀에 전할 것
 
-- 백승훈: `thumbnail_compare` 에 공통 `render_image()` 가 생겼다. 레이어 비교가 자기
+- 백승훈: `thumbnail_compare` 의 `render_image()` 와 `render_view()` 는 같은 함수다. 레이어 비교가 자기
   점검 과제와 겹치므로 어느 쪽에서 할지 정해야 한다.
 - 차예린: `test_review_recheck.py` 가 위치 개수에 상관없이 돌도록 바뀌었다.
   `approval.from_payload` 의 입력 형식을 넘겨야 한다.
