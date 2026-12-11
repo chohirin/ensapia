@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="딸기 리본. 배경은 투명하고 레이어는 뒤에서 앞 순서다">
+  <g id="ribbon-wing" data-role="날개 색변경" data-tint="base">
+    <path d="M170 54 L144 40 L140 62 Z" fill="#9AA0A6"/>
+    <path d="M170 54 L196 40 L200 62 Z" fill="#9AA0A6"/>
+  </g>
+  <g id="ribbon-knot" data-role="매듭 색변경" data-tint="shade">
+    <ellipse cx="170" cy="54" rx="8" ry="7" fill="#9AA0A6"/>
+  </g>
+  <g id="ribbon-highlight" data-role="하이라이트 고정색">
+    <ellipse cx="167" cy="51" rx="3.2" ry="2.2" fill="#FFFFFF" opacity="0.7"/>
+  </g>
+</svg>

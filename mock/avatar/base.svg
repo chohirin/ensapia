@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="아바타 본체. 배경은 투명하다">
+  <!-- 아바타 본체다. 배경을 칠하지 않는다. 아이템이 이 위에 겹쳐지므로 투명해야 한다.
+       레이어는 뒤에서 앞 순서로 적는다. 뒤통수 머리가 가장 뒤, 앞머리가 가장 앞이다. -->
+  <g id="hair-back" data-part="머리 뒤" data-tint="hair-shade">
+    <path d="M128 26 C92 26 76 56 78 94 C80 122 84 138 90 148 L166 148 C172 138 176 122 178 94 C180 56 164 26 128 26 Z" fill="#6B4A86"/>
+  </g>
+  <g id="legs" data-part="다리">
+    <rect x="108" y="186" width="16" height="40" rx="8" fill="#FFE0CF"/>
+    <rect x="132" y="186" width="16" height="40" rx="8" fill="#FFE0CF"/>
+  </g>
+  <g id="torso" data-part="몸통">
+    <path d="M110 126 L146 126 L152 190 L104 190 Z" fill="#FFE0CF"/>
+  </g>
+  <g id="arms" data-part="팔">
+    <rect x="86" y="130" width="14" height="52" rx="7" fill="#FFE0CF"/>
+    <rect x="156" y="130" width="14" height="52" rx="7" fill="#FFE0CF"/>
+  </g>
+  <g id="head" data-part="머리">
+    <circle cx="128" cy="86" r="46" fill="#FFE0CF"/>
+  </g>
+  <g id="cheek" data-part="볼">
+    <ellipse cx="100" cy="98" rx="9" ry="6" fill="#FFB3B9" opacity="0.75"/>
+    <ellipse cx="156" cy="98" rx="9" ry="6" fill="#FFB3B9" opacity="0.75"/>
+  </g>
+  <g id="eye-base" data-part="눈 베이스">
+    <ellipse cx="110" cy="88" rx="9" ry="11" fill="#FFFFFF"/>
+    <ellipse cx="146" cy="88" rx="9" ry="11" fill="#FFFFFF"/>
+  </g>
+  <g id="eye-iris" data-part="눈 색변경" data-tint="iris">
+    <ellipse cx="110" cy="89" rx="7" ry="9" fill="#4A6FA5"/>
+    <ellipse cx="146" cy="89" rx="7" ry="9" fill="#4A6FA5"/>
+  </g>
+  <g id="eye-pupil" data-part="눈 고정색">
+    <circle cx="110" cy="90" r="4" fill="#2B2440"/>
+    <circle cx="146" cy="90" r="4" fill="#2B2440"/>
+  </g>
+  <g id="eye-highlight" data-part="눈 하이라이트">
+    <circle cx="107" cy="84" r="2.6" fill="#FFFFFF"/>
+    <circle cx="143" cy="84" r="2.6" fill="#FFFFFF"/>
+  </g>
+  <g id="mouth" data-part="입">
+    <path d="M122 108 Q128 114 134 108" stroke="#C4697A" stroke-width="2.4" fill="none" stroke-linecap="round"/>
+  </g>
+  <g id="hair-front" data-part="앞머리" data-tint="hair">
+    <path d="M82 84 C82 46 102 32 128 32 C154 32 174 46 174 84 C162 66 146 58 128 58 C110 58 94 66 82 84 Z" fill="#7B569A"/>
+  </g>
+</svg>

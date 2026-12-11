@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="라벤더 구두. 배경은 투명하고 레이어는 뒤에서 앞 순서다">
+  <g id="sole" data-role="굽 고정색">
+    <rect x="102" y="222" width="26" height="6" rx="3" fill="#4A3C66"/>
+    <rect x="128" y="222" width="26" height="6" rx="3" fill="#4A3C66"/>
+  </g>
+  <g id="shoe-body" data-role="본체 색변경" data-tint="base">
+    <path d="M104 210 q10 -6 20 0 l2 12 l-24 0 Z" fill="#9AA0A6"/>
+    <path d="M132 210 q10 -6 20 0 l2 12 l-24 0 Z" fill="#9AA0A6"/>
+  </g>
+  <g id="shoe-highlight" data-role="하이라이트 고정색">
+    <ellipse cx="112" cy="212" rx="4" ry="2" fill="#FFFFFF" opacity="0.55"/>
+    <ellipse cx="140" cy="212" rx="4" ry="2" fill="#FFFFFF" opacity="0.55"/>
+  </g>
+</svg>
