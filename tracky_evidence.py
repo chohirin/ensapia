@@ -9,6 +9,7 @@ import os
 import sqlite3
 import subprocess
 import threading
+import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -243,16 +244,18 @@ def main():
         poll()
         return
     from tracky_modal import start_socket
-    stop = threading.Event()
-    socket = start_socket(bot, tables, os.environ["SLACK_APP_TOKEN"])
+    refresh = threading.Event()
+    socket = start_socket(bot, tables, os.environ["SLACK_APP_TOKEN"], refresh.set)
     try:
-        while not stop.is_set():
+        while True:
+            refresh.clear()
             try:
                 poll()
             except (SlackError, FigmaError, sqlite3.Error, OSError, ValueError) as exc:
                 logging.warning("근거 수집·전달 재시도 · %s", type(exc).__name__)
-                stop.wait(max(1, getattr(exc, "retry_after", 0)))
-            stop.wait(max(5, config.get("poll_seconds", 60)))
+                # 새 메시지가 도착해도 API가 요청한 재시도 대기는 지킨다.
+                time.sleep(max(1, getattr(exc, "retry_after", 0)))
+            refresh.wait(max(5, config.get("poll_seconds", 60)))
     except KeyboardInterrupt:
         pass
     finally:

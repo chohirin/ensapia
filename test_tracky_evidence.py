@@ -190,6 +190,23 @@ class AgreementTest(unittest.TestCase):
             self.assertEqual(socket.send_socket_mode_response.call_args.args[0].payload["response_action"], "update")
             self.assertEqual([c.args[0] for c in bot.call.call_args_list], ["views.open", "views.update"])
 
+    def test_socket_receives_source_messages_without_writing(self):
+        bot, refresh = MagicMock(), MagicMock()
+        with patch("slack_sdk.socket_mode.SocketModeClient") as factory:
+            socket = factory.return_value
+            socket.socket_mode_request_listeners = []
+            start_socket(bot, [self.table], "test-app", refresh)
+            receive, = socket.socket_mode_request_listeners
+            for team, channel, kind in [("T", "CP", "message"), ("T", "CH", "message"),
+                                        ("T", "CDEV", "message"), ("other", "CP", "message"),
+                                        ("T", "CP", "reaction_added")]:
+                request = MagicMock(type="events_api", envelope_id="example")
+                request.payload = {"team_id": team, "event": {"type": kind, "channel": channel}}
+                receive(socket, request)
+            self.assertEqual(socket.send_socket_mode_response.call_count, 5)
+            self.assertEqual(refresh.call_count, 2)
+            bot.call.assert_not_called()
+
     def test_collection_failure_and_recovery_preserves_evidence_and_inspection(self):
         slack, figma = MagicMock(), MagicMock()
         failed = set()

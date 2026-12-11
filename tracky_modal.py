@@ -90,12 +90,13 @@ class EvidenceModal:
         return modal("Tracky 판정 근거", blocks)
 
 
-def start_socket(bot, tables, app_token):
+def start_socket(bot, tables, app_token, on_source_message=None):
     from slack_sdk import WebClient
     from slack_sdk.socket_mode import SocketModeClient
     from slack_sdk.socket_mode.response import SocketModeResponse
 
     ui = EvidenceModal(tables, bot)
+    sources = {(table.team, channel) for table in tables for channel in table.settings["sources"]}
     socket = SocketModeClient(app_token=app_token, web_client=WebClient(token=bot.token))
 
     def receive(client, req):
@@ -107,6 +108,11 @@ def start_socket(bot, tables, app_token):
             response = {"response_action": "update", "view": modal("Tracky 판정 근거",
                         [section("원문 열람 권한을 확인하고 있습니다.")])}
         client.send_socket_mode_response(SocketModeResponse(envelope_id=req.envelope_id, payload=response))
+        if req.type == "events_api" and on_source_message:
+            event = payload.get("event", {})
+            if event.get("type") == "message" and (payload.get("team_id"), event.get("channel")) in sources:
+                on_source_message()
+            return
         if req.type != "interactive":
             return
         try:

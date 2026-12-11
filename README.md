@@ -125,7 +125,7 @@ Figma 댓글과 Slack DM을 포함한 대화는 적용 시점과 예외 합의�
 기존 검수표의 메시지 메뉴에서 **Tracky 근거 보기**를 열고 위치와 질문을 선택한다. 모달에는 요청자가 읽을 수 있는 발언의 작성자, 시각, 원문이 표시된다. 승인 감시 서버와 근거 조회 프로세스를 함께 실행할 수 있다. 근거 조회 프로세스는 게시된 검사 순번을 읽고 일정 특이사항만 같은 메시지에 갱신한다.
 
 - Slack 앱에서 Socket Mode와 Interactivity를 켠다. 메시지 바로가기 이름은 `Tracky 근거 보기`, callback ID는 `tracky_evidence`이다. 실행 환경의 `SLACK_APP_TOKEN`에는 `connections:write`가 필요하다. 봇에는 `commands`, `chat:write`, `channels:history`, `groups:history`, `groups:read`를 부여하고 입력 채널 두 곳과 게시 채널에 초대한다.
-- 이벤트 구독이 꺼진 환경에서는 채널 이력과 답글을 시작 시점부터 주기 조회한다. Socket Mode는 바로가기와 모달 제출에 사용한다. 채널의 과거 스레드를 봇 토큰으로 읽을 수 없는 경우, 그 채널을 읽을 권한이 있는 같은 워크스페이스의 사용자 OAuth 토큰을 `TRACKY_SLACK_HISTORY_TOKEN`으로 지정할 수 있다. 조회 실패는 표에 ‘합의 확인 불가’로 표시한다.
+- 시작할 때와 주기적으로 채널 이력과 답글을 조회한다. Slack 앱의 Event Subscriptions에서 봇 이벤트 `message.channels`와 `message.groups`를 구독하면 등록된 입력 채널의 메시지가 올 때 바로 재수집한다. Socket Mode는 메시지 이벤트, 바로가기, 모달 제출을 받는다. 채널의 과거 스레드를 봇 토큰으로 읽을 수 없는 경우, 그 채널을 읽을 권한이 있는 같은 워크스페이스의 사용자 OAuth 토큰을 `TRACKY_SLACK_HISTORY_TOKEN`으로 지정할 수 있다. 조회 실패는 표에 ‘합의 확인 불가’로 표시한다.
 - 로컬 설정에 `figma_keychain_account`를 지정하면 수집기는 로그인 키체인 서비스 `ENSAPIA Tracky Figma`의 해당 계정을 사용한다. 생략하면 `FIGMA_TOKEN` 또는 macOS 키체인 서비스 `ENSAPIA Tracky Figma`의 계정 `tracky-comments`를 사용한다. 모달은 별도로 요청자 본인이 승인한 `file_comments:read` OAuth 액세스 토큰으로 현재 댓글을 확인한다. 연결을 관리하는 운영자는 로그인한 두 계정의 소유자를 확인한 뒤 키체인 서비스 `ENSAPIA Tracky Figma OAuth`에 계정 `워크스페이스ID/Slack사용자ID`별로 등록한다. 만료·해지·미연결은 Figma 근거 숨김으로 처리한다. 비공개 Slack 원문은 조회할 때마다 해당 채널의 멤버 목록을 확인한다.
 - `.integration/tracky.json`에 아래 형식으로 게시한 표마다 항목을 등록한다. `publisher_db`는 PR #9이 만든 채널별 게시 DB이며 검사 DB가 같은 디렉터리에 있어야 한다. 경로는 설정 파일 기준이다. `message_ts`는 문자열로 저장한다. 소스 채널의 공개 여부와 대상 배포의 Figma 댓글 스레드를 설정할 때 확인한다. 로컬 설정·DB·토큰은 Git에서 제외한다.
 
