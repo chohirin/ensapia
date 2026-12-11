@@ -13,15 +13,13 @@ import sys
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
-from PIL import Image
-
-from deployed_exports import OldExport, RemoteExports
+from deployed_exports import InspectionFailed, InvalidExport, OldExport, RemoteExports
 from figma_client import FigmaClient, FigmaError
 from figma_watch import ApprovalWatch, connection, get_value
 from review_server import ReviewHandler, resume_report
-from review_ui import render_watch
+from tracky_status import record_issue
 from slack_publisher import SlackClient, SlackPublisher
 from tracky_env import load_env, root
 from tracky_evidence import EvidenceTable
@@ -84,12 +82,9 @@ class Deployment:
             block_id = next(iter(msg.get("blocks", [])), {}).get("block_id", "")
             if msg.get("user") != identity["user_id"] or not (block_id == marker or block_id.startswith(marker + "-")):
                 raise ValueError("could not verify original Slack message and bot")
-            self.publisher = SlackPublisher(self.watch, slack)
+            self.publisher = SlackPublisher(self.watch, slack, quiet_repeats=True)
         else:
             (directory / ".rehearsal").touch()
-        with connection(self.table.database) as db:
-            self.permalink = get_value(db, "permalink")
-        self.exports.apply()
 
     def poll(self, stop):
         while not stop.is_set():
@@ -102,7 +97,11 @@ class Deployment:
                         self.watch.poll()
                     elif self.online:
                         self.watch.client.revision()
-            except (FigmaError, OSError, ValueError, sqlite3.Error, RuntimeError) as error:
+                    record_issue(self.watch.database, "Figma 조회")
+            except InspectionFailed:
+                print("Unity 이미지 검수 재시도", flush=True)
+            except (FigmaError, OSError, ValueError, KeyError, sqlite3.Error, RuntimeError) as error:
+                record_issue(self.watch.database, "Figma 조회", str(error))
                 print("Approval or export retry:", type(error).__name__, flush=True)
                 delay = max(delay, getattr(error, "retry_after", 0))
             stop.wait(delay)
@@ -136,6 +135,9 @@ class TeamHandler(ReviewHandler):
         if path == "/healthz":
             self.send_content(b"ok", "text/plain")
             return
+        if not path.startswith("/mock/"):
+            self.send_error(404)
+            return
         role = self.role()
         if not role:
             self.send_response(401)
@@ -144,33 +146,20 @@ class TeamHandler(ReviewHandler):
             self.end_headers()
             return
         app = self.server.app
-        if path == "/review":
-            with app.lock:
-                status = app.publisher.status() if app.publisher else {
-                    "channel": app.table.channel, "status_text": "복사본 검증 중 · Slack 게시 꺼짐",
-                    "permalink": app.permalink,
-                }
-                page = render_watch(self.watch, status, can_recheck=(role == "operator" and app.exports.manifest.exists()))
-            self.send_content(page.encode(), "text/html; charset=utf-8")
-        elif path == "/review.css" or path.startswith("/mock/"):
-            with app.lock:
-                super().do_GET()
-        else:
-            self.send_error(404)
+        relative = unquote(path).removeprefix("/mock/")
+        mime = {".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}
+        # Older image links still resolve after Unity switches the live sample directory.
+        with app.lock:
+            for directory in (self.watch.mock_dir, app.exports.original):
+                asset = (directory / relative).resolve()
+                if asset.is_relative_to(directory) and asset.suffix.lower() in mime and asset.is_file():
+                    self.send_content(asset.read_bytes(), mime[asset.suffix.lower()])
+                    return
+        self.send_error(404)
 
     def do_POST(self):
         path = urlsplit(self.path).path
         app = self.server.app
-        if path == "/review":
-            if self.role() != "operator" or not app.origin or self.headers.get("Origin") != app.origin:
-                self.send_error(403)
-                return
-            with app.lock:
-                if not app.exports.manifest.exists():
-                    self.send_error(409)
-                    return
-                super().do_POST()
-            return
         if path != "/unity/export":
             self.send_error(404)
             return
@@ -183,21 +172,29 @@ class TeamHandler(ReviewHandler):
         except ValueError:
             size = 0
         if self.headers.get_content_type() != "application/json" or not 0 < size <= max_payload:
+            record_issue(app.watch.database, "Unity 수신", "요청 형식 또는 파일 크기가 유효하지 않습니다")
             self.send_error(413)
             return
         try:
             payload = self.rfile.read(size)
             if len(payload) != size:
-                raise ValueError("incomplete export")
+                raise InvalidExport("전송이 끝나기 전에 연결이 닫혔습니다")
             with app.lock:
                 app.exports.accept(payload)
+                record_issue(app.watch.database, "Unity 수신")
         except OldExport:
+            record_issue(app.watch.database, "Unity 수신", "기존 저장본보다 오래되었거나 동일 시각에 내용이 다른 전송입니다")
             self.send_error(409)
             return
-        except (KeyError, TypeError, IndexError, ValueError, Image.DecompressionBombError, SyntaxError, Image.UnidentifiedImageError):
+        except InvalidExport as exc:
+            record_issue(app.watch.database, "Unity 수신", str(exc))
             self.send_error(422)
             return
-        except (RuntimeError, OSError, sqlite3.Error):
+        except (OSError, sqlite3.Error) as exc:
+            record_issue(app.watch.database, "Unity 수신", str(exc))
+            self.send_error(503)
+            return
+        except InspectionFailed:
             self.send_error(503)
             return
         self.send_content(b"accepted", "text/plain")

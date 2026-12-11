@@ -8,6 +8,7 @@
 		Referrer-Policy no-referrer
 		X-Frame-Options DENY
 	}
-	redir / /review
-	reverse_proxy 127.0.0.1:8080
+	@service path /mock/* /unity/export /healthz
+	reverse_proxy @service 127.0.0.1:8080
+	respond 404
 }

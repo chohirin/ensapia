@@ -6,16 +6,27 @@ import io
 import json
 import re
 import shutil
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from PIL import Image
 
 from figma_watch import connection
+from figma_client import FigmaError
+from tracky_status import record_issue
 from unity_transfer import slots
 from unity_watch import UnityWatch, prepare_samples
 
 
 class OldExport(ValueError):
+    pass
+
+
+class InvalidExport(ValueError):
+    pass
+
+
+class InspectionFailed(RuntimeError):
     pass
 
 
@@ -72,24 +83,43 @@ class RemoteExports:
     def apply(self):
         if not self.manifest.exists():
             return False
+        try:
+            self.inspect_manifest()
+        except (FigmaError, OSError, ValueError, RuntimeError, KeyError, TypeError, sqlite3.Error) as exc:
+            record_issue(self.watch.database, "이미지 검수", str(exc))
+            raise InspectionFailed("이미지 검수 실패") from exc
+        record_issue(self.watch.database, "이미지 검수")
+        return True
+
+    def inspect_manifest(self):
         if self.watch.unity_watch is None:
             prepare_samples(self.original, self.live)
             shutil.copytree(self.original / "approved-cache", self.live / "approved-cache", dirs_exist_ok=True)
             self.watch.mock_dir = self.live
             self.watch.unity_watch = self.unity
-        if self.unity.check():
-            # A crash can occur between the inspection commit and marking the export consumed.
-            with connection(self.watch.database) as db:
-                row = db.execute("SELECT handoff FROM reports ORDER BY id DESC LIMIT 1").fetchone()
-            last = (json.loads(row[0]).get("unity") or {}) if row else {}
-            if last.get("surfaces") != self.unity.latest()["surfaces"]:
-                if not self.watch.observation_changed():
-                    raise RuntimeError("approval unavailable")
+        changed = self.unity.check()
+        current = self.unity.latest()
+        # A new save gets a real comparison even when its pixels are unchanged.
+        # A retry after committing the report must reuse that comparison.
+        with connection(self.watch.database) as db:
+            row = db.execute("SELECT handoff FROM reports ORDER BY id DESC LIMIT 1").fetchone()
+        last = (json.loads(row[0]).get("unity") or {}) if row else {}
+        if any(last.get(key) != current[key] for key in ("exported_at", "surfaces")):
+            if not self.watch.observation_changed():
+                raise RuntimeError("검수에 사용할 Figma 승인 기준이 없습니다")
+        if changed:
             self.unity.mark_inspected()
-        return True
 
     def accept(self, payload):
-        manifest, blobs = validate(payload, self.unity.item_id)
+        try:
+            manifest, blobs = validate(payload, self.unity.item_id)
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError, OSError,
+                SyntaxError, Image.DecompressionBombError) as exc:
+            reason = str(exc) if type(exc) is ValueError and str(exc) in {
+                "invalid manifest", "invalid export timestamp", "invalid item or slots", "image hash mismatch",
+                "expected a thumbnail PNG", "invalid Unity asset", "invalid tint", "unexpected image"
+            } else "필수 필드, 날짜 또는 PNG 형식이 올바르지 않습니다"
+            raise InvalidExport(reason) from exc
         if self.manifest.exists():
             old = json.loads(self.manifest.read_text())
             self.apply()

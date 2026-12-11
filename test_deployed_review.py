@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +9,13 @@ from unittest.mock import Mock, patch
 
 from deployed_exports import OldExport, RemoteExports, validate
 from deployed_review import TeamHandler
-from test_unity_watch import FakeUnity, hat
+from figma_client import FigmaClient
+from figma_watch import ApprovalWatch, connection, set_value
+from review_inspection import mock_dir
+from slack_publisher import SlackClient, SlackPublisher
+from test_slack_publisher import SlackTransport
+from test_unity_watch import FakeUnity, TwoVersions, hat
+from tracky_status import read_status, record_issue
 from tracky_env import load_env
 from unity_transfer import pack, upload
 
@@ -70,6 +77,53 @@ class RemoteExportTests(unittest.TestCase):
                 restarted.accept(json.dumps(stale))
             self.assertEqual(restarted.manifest.read_bytes(), committed)
 
+    def test_distinct_saves_are_inspected_and_only_a_healthy_repeat_is_silent(self):
+        state = self.project / "remote"
+        samples = shutil.copytree(mock_dir, state / "samples")
+        client = FigmaClient("file", "test")
+        client.read = TwoVersions().read
+        watch = ApprovalWatch(client, "file", json.loads((samples / "change.json").read_text()),
+                              state, samples, prefix="승인/", card_name="item:moonlight-hat",
+                              layer_name="thumbnail", channel_id="CDEV")
+        watch.poll()
+        inbox = RemoteExports(state, watch)
+        slack = SlackTransport()
+        publisher = SlackPublisher(watch, SlackClient("test-only"), quiet_repeats=True)
+        table = {"publisher_db": publisher.database.name, "channel": "CDEV", "message_ts": "100.001",
+                 "item": "moonlight-hat"}
+        (state / "tracky.json").write_text(json.dumps({"tables": [table]}))
+        with patch("slack_publisher.urlopen", side_effect=slack), patch("slack_publisher.stored_schedules",
+                return_value={"shop-list": "이번 배포 확정", "shop-detail": "다음 배포 확정"}):
+            def save(day, detail):
+                self.unity.export(list=hat(2), detail=hat(detail))
+                bundle = json.loads(self.payload())
+                bundle["manifest"]["exported_at"] = f"2020-01-{day:02d}T00:00:00+00:00"
+                raw = json.dumps(bundle).encode()
+                inbox.accept(raw)
+                publisher.poll()
+                return raw
+
+            save(1, 2)
+            second = save(2, 2)
+            self.assertIn("검수 완료 · 변동 없음 · 이상 없음 | Slack 알림 생략", read_status(state)[0])
+            self.assertEqual(publisher.status()["sequence"], 1)
+            inbox.accept(second)
+            publisher = SlackPublisher(watch, SlackClient("test-only"), quiet_repeats=True)
+            publisher.poll()
+            self.assertEqual(len(watch.results_after(0)), 2)
+            self.assertEqual(slack.calls.count("chat.update"), 0)
+            save(3, 1)
+            self.assertIn("기존 Slack 표 갱신", read_status(state)[0])
+            self.assertIn("미반영", read_status(state)[0])
+            self.assertEqual(slack.calls.count("chat.update"), 1)
+            record_issue(watch.database, "Unity 수신", "image hash mismatch")
+            self.assertIn("Unity 수신 실패 · image hash mismatch", read_status(state)[-1])
+            with connection(publisher.database, write=True) as db:
+                set_value(db, "error", "chat.update · not_in_channel")
+            self.assertIn("Slack 전달 확인 실패 · chat.update", read_status(state)[-1])
+            inbox.manifest.unlink()
+            self.assertIn("입력 대기", read_status(state)[0])
+
     def test_dotenv_keeps_platform_values_and_does_not_evaluate_shell(self):
         dotenv = self.project / ".env"
         dotenv.write_text("TRACKY_X=local\nTRACKY_Y=$literal\n")
@@ -92,7 +146,7 @@ class TeamAccessTests(unittest.TestCase):
         credentials = base64.b64encode(f"{username}:{password}".encode()).decode()
         self.handler.headers = {"Authorization": "Basic " + credentials, "Origin": origin}
         self.handler.do_POST()
-        self.handler.send_error.assert_called_once_with(403)
+        self.handler.send_error.assert_called_once_with(404 if path == "/review" else 403)
         self.handler.server.watch.recheck.assert_not_called()
         self.handler.server.app.exports.accept.assert_not_called()
 

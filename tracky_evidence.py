@@ -1,6 +1,7 @@
 """기존 Slack 검수표의 일정 근거 수집과 위치별 배포 일정 갱신."""
 
 import argparse
+from datetime import datetime, timezone
 import hashlib
 from itertools import groupby
 import json
@@ -112,16 +113,16 @@ class EvidenceTable:
         with connection(self.database) as db:
             revision = get_value(db, "evidence_revision") or 0
             report = self.report(db)
-        failures, channels, comments = [], {}, []
+        failures, channels, comments = {}, {}, []
         try:
             comments = figma.get(figma.file_path + "/comments")["comments"]
-        except (FigmaError, ValueError, KeyError, OSError):
-            failures.append("figma")
+        except (FigmaError, ValueError, KeyError, OSError) as exc:
+            failures["figma"] = str(exc)
         for channel in self.settings["sources"]:
             try:
                 channels[channel] = channel_messages(slack, channel, workspace_url, thread_reader)
-            except (SlackError, ValueError, KeyError, OSError):
-                failures.append(channel)
+            except (SlackError, ValueError, KeyError, OSError) as exc:
+                failures[channel] = str(exc)
         records = link_sources(report, self.settings, comments, channels)
         with connection(self.database, write=True) as db:
             if (get_value(db, "evidence_revision") or 0) != revision:
@@ -129,7 +130,9 @@ class EvidenceTable:
             old = get_value(db, "evidence") or {}
             # 조회 실패 시 기존 근거는 보존한다. 공용 검수표에는 합의 확인 불가로 표시한다.
             kept = [s for s in old.get("records", []) if s["source"] in failures]
-            data = {"records": [s.record() for s in records] + kept, "unavailable": failures}
+            data = {"records": [s.record() for s in records] + kept, "unavailable": list(failures)}
+            if (get_value(db, "source_errors") or {}) != failures:
+                set_value(db, "source_errors", failures)
             if data != old:
                 set_value(db, "evidence", data)
             set_value(db, "evidence_revision", revision + 1)
@@ -158,6 +161,7 @@ class EvidenceTable:
                 content = message_content(report, marker, schedules)
                 client.call("chat.update", {"channel": self.channel, "ts": self.ts, **content}, write=True)
             set_value(db, "agreement_schedules", receipt)
+            set_value(db, "agreement_update_at", datetime.now(timezone.utc).isoformat())
             return marker != first
 
 
@@ -221,6 +225,9 @@ def main():
             figma = FigmaClient(table.settings["file"], token or "")
             table.collect(bot, figma, identity["url"], reader)
             updated = args.apply and table.publish_notes(bot, identity["user_id"])
+            with connection(table.database, write=True) as db:
+                if get_value(db, "evidence_error"):
+                    set_value(db, "evidence_error", None)
             report, records, failed = table.read()
             print(report["release_id"], schedules_for(report, records, failed),
                   "읽기 실패", failed, "표 갱신", bool(updated), flush=True)
@@ -237,6 +244,9 @@ def main():
                 poll()
             except (SlackError, FigmaError, sqlite3.Error, OSError, ValueError) as exc:
                 logging.warning("근거 수집·전달 재시도 · %s", type(exc).__name__)
+                if len(tables) == 1:
+                    with connection(tables[0].database, write=True) as db:
+                        set_value(db, "evidence_error", str(exc))
                 # 새 메시지가 도착해도 API가 요청한 재시도 대기는 지킨다.
                 time.sleep(max(1, getattr(exc, "retry_after", 0)))
             refresh.wait(max(5, config.get("poll_seconds", 60)))
