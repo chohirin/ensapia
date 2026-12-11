@@ -4,6 +4,7 @@ import hashlib
 import json
 import sqlite3
 import threading
+import time
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -13,6 +14,10 @@ from urllib.parse import quote, urlencode
 from figma_client import FigmaError, TargetError
 from review_inspection import Inspection, inspect_release
 from review_ui import status_labels
+
+
+# Figma는 파일 내용 조회를 달마다 제한하고 며칠 뒤에 오라고도 한다. 그동안 승인 이력은 계속 본다.
+longest_pause = 600
 
 
 @contextmanager
@@ -49,6 +54,8 @@ class ApprovalWatch:
         self.approver_id = approver_id
         self.channel_id = channel_id
         self.mock_dir = mock_dir.resolve()
+        self.kept_dir = state_dir / "approved-versions"
+        self._pages_after = 0  # 이 시각 전에는 페이지 목록을 다시 묻지 않는다
         self.push_ready = False  # 웹훅으로 신호를 한 번이라도 받았는지
         self.poll_note = "Figma를 주기적으로 확인합니다."
         self._wake = threading.Event()
@@ -85,14 +92,40 @@ class ApprovalWatch:
                 Path(temp.name).unlink()
         return str(path.relative_to(self.mock_dir))
 
+    def kept_path(self, version):
+        """승인 버전은 한 번 정해지면 바뀌지 않는다. 받은 그림을 파일, 이름, 시각으로 묶어 남긴다."""
+        key = json.dumps([self.file_key, version["label"], version["created_at"],
+                          self.card_name, self.layer_name], ensure_ascii=False)
+        return self.kept_dir / (hashlib.sha256(key.encode()).hexdigest() + ".json")
+
+    def thumbnail(self, version, page_name):
+        kept = self.kept_path(version)
+        if kept.exists():
+            saved = json.loads(kept.read_text(encoding="utf-8"))
+            print(f"받아 둔 승인본 사용 · {version['label']}", flush=True)
+            return saved["page_id"], saved["node_id"], saved["svg"].encode()
+        page_id, node_id, content = self.client.thumbnail(
+            version["id"], page_name, self.card_name, self.layer_name)
+        self.keep(version, page_id, node_id, content)
+        return page_id, node_id, content
+
+    def keep(self, version, page_id, node_id, content):
+        self.kept_dir.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile("w", encoding="utf-8", newline="", dir=self.kept_dir, delete=False) as temp:
+            json.dump(dict(label=version["label"], created_at=version["created_at"], page_id=page_id,
+                           node_id=node_id, svg=content.decode("utf-8")), temp, ensure_ascii=False)
+        try:
+            Path(temp.name).rename(self.kept_path(version))
+        except FileExistsError:
+            Path(temp.name).unlink()
+
     def snapshot(self, version):
         page_name = version["label"][len(self.prefix):].strip()
         snapshot = {k: version[k] for k in ("id", "created_at", "label", "user")}
         snapshot.update(page=page_name, description=version.get("description") or "")
         query = {"version-id": version["id"]}
         try:
-            page_id, node_id, content = self.client.thumbnail(
-                version["id"], page_name, self.card_name, self.layer_name)
+            page_id, node_id, content = self.thumbnail(version, page_name)
             snapshot.update(page_id=page_id, node_id=node_id, path=self.save_asset(content))
             query["node-id"] = node_id
         except TargetError as error:
@@ -102,7 +135,17 @@ class ApprovalWatch:
         return snapshot
 
     def discover(self, revision, baseline):
-        pages = self.client.pages()
+        if time.monotonic() < self._pages_after:
+            return
+        try:
+            pages = self.client.pages()
+        except FigmaError as error:
+            if not error.retry_after:
+                raise
+            # 페이지 목록은 승인 대기 표시에만 쓴다. 조회 한도에 걸려도 승인본 검사는 이어간다.
+            self._pages_after = time.monotonic() + error.retry_after
+            print(f"페이지 목록은 나중에 확인합니다 · {error}", flush=True)
+            return
         with connection(self.database, write=True) as db:
             for page_id, name in pages.items():
                 db.execute("""
@@ -288,6 +331,6 @@ class ApprovalWatch:
                 print(message, flush=True)
                 with connection(self.database, write=True) as db:
                     set_value(db, "error", message)
-                stop.wait(max(interval, getattr(error, "retry_after", 0)))
+                stop.wait(max(interval, min(getattr(error, "retry_after", 0), longest_pause)))
             else:
                 self._pause(stop, interval)

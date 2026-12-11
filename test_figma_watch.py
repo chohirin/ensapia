@@ -161,6 +161,25 @@ class ApprovalTest(unittest.TestCase):
         self.assertEqual(report["counts"]["review"], len(self.slots))
         self.assertEqual(self.api.exports, ["2"])
 
+    def test_quota_exhausted_uses_kept_approval(self):
+        self.watch.poll()
+        # 다른 폴더에서 새로 시작해도 받아 둔 승인본이 있으면 파일 내용 조회 없이 검사한다.
+        fresh = self.root / "fresh"
+        shutil.copytree(self.root / "state" / "approved-versions", fresh / "approved-versions")
+        with patch.object(self.client, "pages", side_effect=FigmaError("HTTP 429", 300000)) as pages,                 patch.object(self.client, "thumbnail", side_effect=FigmaError("HTTP 429", 300000)):
+            watch = ApprovalWatch(self.client, "file", self.change, fresh, self.samples, prefix="승인/",
+                                  card_name="item:moonlight-hat", layer_name="thumbnail", approver_id="42")
+            watch.poll()
+            self.api.revision += 1
+            watch.poll()
+            self.assertEqual(watch.view()[1]["label"], "승인/v2")
+            pages.assert_called_once()
+            self.api.versions.insert(0, approval(3))
+            stop = Event()
+            with patch.object(stop, "wait", side_effect=lambda _: stop.set()) as wait:
+                watch.run(stop, 1)
+            wait.assert_called_once_with(600)
+
     def test_retry_after_export_failure_without_consuming_approval(self):
         self.watch.poll()
         self.api.versions.insert(0, approval(3))
