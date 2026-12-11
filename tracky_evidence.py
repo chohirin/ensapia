@@ -27,6 +27,12 @@ def keychain(service, account):
     return result.stdout.decode().strip() if result.returncode == 0 else None
 
 
+def collection_token(config):
+    if "figma_keychain_account" in config:
+        return keychain("ENSAPIA Tracky Figma", config["figma_keychain_account"])
+    return os.getenv("FIGMA_TOKEN") or keychain("ENSAPIA Tracky Figma", "tracky-comments")
+
+
 def pages(client, method, params, field):
     cursor = ""
     seen = set()
@@ -218,7 +224,7 @@ def main():
     identity = bot.call("auth.test", {}, write=True)
     if not identity.get("bot_id") or identity["team_id"] != config["team"]:
         parser.error("Tracky 봇과 워크스페이스를 확인하세요.")
-    token = os.getenv("FIGMA_TOKEN") or keychain("ENSAPIA Tracky Figma", "tracky-comments")
+    token = collection_token(config)
     thread_token = os.getenv("TRACKY_SLACK_HISTORY_TOKEN")
     reader = SlackClient(thread_token) if thread_token else None
     if reader and reader.call("auth.test", {}, write=True)["team_id"] != config["team"]:
