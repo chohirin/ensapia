@@ -36,7 +36,7 @@ if (-not (Test-Path (Join-Path $UnityProject "Exports\shop\manifest.json"))) {
 $env:PYTHONIOENCODING = "utf-8"
 python unity_watch.py $UnityProject
 Read-Token "FIGMA_TOKEN" "Figma 토큰" "figd_"
-$options = @("review_server.py", "--figma-file", $FigmaFile, "--unity-project", $UnityProject)
+$options = @("review_server.py", "--figma-file", $FigmaFile, "--unity-project", $UnityProject, "--port", "8090")
 if (-not $WithoutSlack) {
     Read-Token "SLACK_BOT_TOKEN" "Slack 봇 토큰" "xoxb-"
     $options += @("--slack-channel", $SlackChannel, "--post-to-slack")
