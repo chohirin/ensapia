@@ -1,0 +1,266 @@
+"""공식 정보 사이트에서 공지를 읽고 공지 이미지가 바뀌었는지 가린다.
+
+조사 결과 포켓트윈의 공지는 앱 없이 읽을 수 있다. 공식 정보 사이트가 워드프레스로
+운영되고 공개 목록을 제공하며, 공지 본문에 공지 이미지 주소가 들어 있다. 유니티
+빌드나 앱 분해가 필요하지 않다.
+
+이미지는 저장소에 담지 않는다. 저장소가 공개이므로 회사의 공지 이미지를 커밋하면
+저작물을 다시 배포하는 것이 된다. 검수에 필요한 것은 그림이 아니라 그림이 바뀌었는지
+여부이므로, 주소와 해시와 시각만 기록한다. 내려받은 파일은 저장소 밖에 캐시한다.
+
+수집 정책도 확인했다. 대상 사이트의 robots.txt는 관리자 경로만 막고 사이트 지도를
+공개한다. 공개된 공지 목록을 읽는 것은 막혀 있지 않다. 그래도 한 번에 많이 읽지 않고
+캐시를 먼저 본다.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import urllib.request
+from dataclasses import dataclass, asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.error import HTTPError, URLError
+
+
+# 공식 정보 사이트의 공개 공지 목록이다.
+notice_api = "https://pockettwin-info.com/wp-json/wp/v2/posts"
+
+# 한 번에 읽는 공지 수. 많이 읽을 이유가 없다.
+default_limit = 10
+
+# 요청을 보낼 때 밝히는 이름. 사람을 식별하는 정보를 넣지 않는다.
+client_name = "pokecolo-twin-inspection-agent/0.1"
+
+# 내려받은 이미지를 두는 자리. 저장소 안이지만 무시 목록에 올린다.
+cache_dir = Path(__file__).resolve().parent / ".notice-cache"
+
+# 저장소에 남기는 기록. 주소와 해시와 시각만 들어간다.
+record_path = Path(__file__).resolve().parent / "mock" / "notice-records.json"
+
+# 이미지 주소를 거치는 중간 서비스. 원본 주소를 꺼내 쓴다.
+proxy_prefix = re.compile(r"^https?://i\d\.wp\.com/")
+
+image_pattern = re.compile(r'<img[^>]+src="([^"]+)"')
+
+
+@dataclass(frozen=True)
+class NoticeImage:
+    """공지에 실린 이미지 한 장의 관측 기록. 그림 자체는 담지 않는다."""
+
+    url: str
+    digest: str | None
+    size: int | None
+    last_modified: str | None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class Notice:
+    """공지 한 건."""
+
+    notice_id: int
+    title: str
+    published: str
+    modified: str
+    link: str
+    images: tuple[NoticeImage, ...]
+
+
+def _origin(url: str) -> str:
+    """중간 서비스를 거친 주소에서 원본 주소를 꺼낸다."""
+    stripped = proxy_prefix.sub("", url.split("?")[0])
+    if stripped.startswith("http"):
+        return stripped
+    return "https://" + stripped
+
+
+def _get(url: str, timeout: float = 15.0):
+    request = urllib.request.Request(url, headers={"User-Agent": client_name})
+    return urllib.request.urlopen(request, timeout=timeout)
+
+
+def fetch_json(url: str, timeout: float = 15.0):
+    with _get(url, timeout) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
+def fetch_notices(limit: int = default_limit, fetch=fetch_json) -> tuple[dict, ...]:
+    """공개 목록에서 공지를 읽는다. 본문과 시각만 받아 온다."""
+    fields = "id,date,modified,title,link,content"
+    return tuple(fetch(f"{notice_api}?per_page={limit}&_fields={fields}"))
+
+
+def _strip_tags(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()
+
+
+def observe_image(url: str, download=None) -> NoticeImage:
+    """이미지를 한 번 읽어 해시와 크기와 갱신 시각을 기록한다. 그림은 저장소 밖에 둔다."""
+    origin = _origin(url)
+    cached = cache_dir / (hashlib.sha256(origin.encode("utf-8")).hexdigest()[:24] + ".bin")
+    if download is not None:
+        try:
+            raw, last_modified = download(origin)
+        except Exception as error:  # 주입한 읽기가 실패해도 검사를 멈추지 않는다
+            return NoticeImage(origin, None, None, None, f"{type(error).__name__}: {error}")
+    elif cached.exists():
+        raw, last_modified = cached.read_bytes(), None
+    else:
+        try:
+            with _get(origin) as response:
+                raw = response.read()
+                last_modified = response.headers.get("Last-Modified")
+        except (HTTPError, URLError, OSError) as error:
+            return NoticeImage(origin, None, None, None, f"{type(error).__name__}: {error}")
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        cached.write_bytes(raw)
+    return NoticeImage(
+        url=origin,
+        digest=hashlib.sha256(raw).hexdigest(),
+        size=len(raw),
+        last_modified=last_modified,
+    )
+
+
+def read_notices(limit: int = default_limit, fetch=fetch_json, download=None) -> tuple[Notice, ...]:
+    """공지를 읽고 각 공지의 이미지를 관측한다."""
+    notices = []
+    for item in fetch_notices(limit, fetch):
+        html = item.get("content", {}).get("rendered", "")
+        images = tuple(
+            observe_image(url, download) for url in image_pattern.findall(html)
+        )
+        notices.append(
+            Notice(
+                notice_id=item["id"],
+                title=_strip_tags(item["title"]["rendered"]),
+                published=item["date"],
+                modified=item["modified"],
+                link=item["link"],
+                images=images,
+            )
+        )
+    return tuple(notices)
+
+
+def load_records(path: Path = record_path) -> dict:
+    if not path.exists():
+        return {"_comment": "", "checked_at": None, "notices": {}}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def save_records(notices, path: Path = record_path, checked_at: str | None = None) -> dict:
+    """관측 기록을 저장소에 남긴다. 이미지는 담지 않고 주소와 해시와 시각만 담는다."""
+    record = {
+        "_comment": (
+            "공식 정보 사이트에서 읽은 공지의 관측 기록이다. 공지 이미지 자체는 담지 않는다."
+            " 저장소가 공개이므로 회사의 공지 이미지를 커밋하지 않는다. 검수에 필요한 것은"
+            " 그림이 아니라 그림이 바뀌었는지이므로 주소와 해시와 시각만 남긴다."
+        ),
+        "checked_at": checked_at or datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds"),
+        "notices": {
+            str(notice.notice_id): {
+                "title": notice.title,
+                "published": notice.published,
+                "modified": notice.modified,
+                "link": notice.link,
+                "images": [asdict(image) for image in notice.images],
+            }
+            for notice in notices
+        },
+    }
+    path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return record
+
+
+def compare_records(before: dict, after: dict) -> list[dict]:
+    """두 관측 기록을 비교해 공지와 공지 이미지의 변화를 가린다.
+
+    공지 이미지는 날짜별 폴더로 주소가 나뉘므로 새 이미지는 새 주소를 받는다. 그래서
+    주소가 바뀌었는지와 같은 주소의 내용이 바뀌었는지를 나누어 본다. 같은 주소인데
+    해시가 다르면 덮어쓴 것이고, 주소가 통째로 바뀌면 다른 이미지로 갈아 끼운 것이다.
+    """
+    old, new = before.get("notices", {}), after.get("notices", {})
+    findings = []
+    for notice_id, now in new.items():
+        was = old.get(notice_id)
+        if was is None:
+            findings.append({
+                "notice_id": notice_id,
+                "kind": "새 공지",
+                "title": now["title"],
+                "reason": f"전에 없던 공지입니다. 게시 {now['published']}.",
+            })
+            continue
+        if was["modified"] != now["modified"]:
+            findings.append({
+                "notice_id": notice_id,
+                "kind": "공지 수정",
+                "title": now["title"],
+                "reason": f"수정 시각이 {was['modified']}에서 {now['modified']}로 바뀌었습니다.",
+            })
+        old_images = {image["url"]: image for image in was.get("images", [])}
+        new_images = {image["url"]: image for image in now.get("images", [])}
+        for url, image in new_images.items():
+            previous = old_images.get(url)
+            if previous is None:
+                findings.append({
+                    "notice_id": notice_id,
+                    "kind": "이미지 교체",
+                    "title": now["title"],
+                    "reason": f"공지가 새 주소의 이미지를 가리킵니다. {url}",
+                })
+            elif previous.get("digest") != image.get("digest"):
+                findings.append({
+                    "notice_id": notice_id,
+                    "kind": "이미지 덮어쓰기",
+                    "title": now["title"],
+                    "reason": (
+                        f"같은 주소인데 내용이 바뀌었습니다. {url}"
+                        f" 해시가 {str(previous.get('digest'))[:12]}에서"
+                        f" {str(image.get('digest'))[:12]}로 바뀌었습니다."
+                    ),
+                })
+        for url in old_images.keys() - new_images.keys():
+            findings.append({
+                "notice_id": notice_id,
+                "kind": "이미지 제거",
+                "title": now["title"],
+                "reason": f"공지가 더 이상 이 이미지를 가리키지 않습니다. {url}",
+            })
+    for notice_id, was in old.items():
+        if notice_id not in new:
+            findings.append({
+                "notice_id": notice_id,
+                "kind": "공지 내려감",
+                "title": was["title"],
+                "reason": "목록에서 사라졌습니다. 기간이 끝났거나 내려간 것입니다.",
+            })
+    return findings
+
+
+if __name__ == "__main__":
+    import sys
+
+    count = int(sys.argv[1]) if len(sys.argv) > 1 else 5
+    before = load_records()
+    notices = read_notices(count)
+    after = save_records(notices)
+    print(f"공지 {len(notices)}건을 읽었습니다. 기록은 {record_path.name}에 남겼습니다.")
+    for notice in notices:
+        print(f"  {notice.published[:16]}  {notice.title[:44]}")
+        for image in notice.images:
+            if image.error:
+                print(f"      읽지 못함 {image.error}")
+            else:
+                print(f"      {image.size:>7}바이트  {image.digest[:12]}  {image.url.rsplit('/', 1)[-1]}")
+    changes = compare_records(before, after)
+    print()
+    if not changes:
+        print("지난 기록과 견주어 달라진 것이 없습니다." if before.get("notices") else "첫 관측이라 견줄 기록이 없습니다.")
+    for change in changes:
+        print(f"  [{change['kind']}] {change['title'][:40]}")
+        print(f"      {change['reason']}")
