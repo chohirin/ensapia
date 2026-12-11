@@ -3,12 +3,13 @@
 import json
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from figma_watch import connection, set_value
-from slack_publisher import SlackError
-from tracky_agreement import identifies, link_sources, schedules_for
+from slack_publisher import SlackError, message_content
+from tracky_agreement import conclusion, identifies, link_sources, schedules_for
 from tracky_evidence import EvidenceTable, channel_messages, start_socket
 
 
@@ -62,7 +63,7 @@ class AgreementTest(unittest.TestCase):
         records = self.records()
         notes = schedules_for(self.report, records[:-1], [])
         self.assertEqual(notes, {"shop-list": "이번 배포 확정", "shop-detail": "일정 상충, 담당자 확인 필요"})
-        self.assertEqual(schedules_for(self.report, records, [])["shop-detail"], "다음 배포 확정")
+        self.assertEqual(schedules_for(self.report, records, [])["shop-detail"], "다음 배포 확정 (이번 배포에서 정정)")
         self.assertEqual(records[-1].corrects, self.channels["CH"][0]["ts"])
         self.channels["CH"].reverse()
         self.assertEqual(self.records(), records)
@@ -130,10 +131,50 @@ class AgreementTest(unittest.TestCase):
         self.assertEqual(self.table.read()[0], self.report)
 
         rows = next(b["rows"] for b in msg["blocks"] if b["type"] == "table")
-        self.assertEqual([cell["text"] for cell in rows[2][2:4]], ["미반영", "다음 배포 확정"])
+        self.assertEqual([c["text"] for c in rows[0]], ["위치", "담당자", "이미지 반영", "관측 근거·일정"])
+        self.assertEqual(rows[2][2]["text"], "미반영")
+        parts = rows[2][3]["elements"][0]["elements"]
+        self.assertEqual("".join(p["text"] for p in parts),
+                         "관측  이전 승인본과 일치합니다.\n일정  다음 배포 확정 (이번 배포에서 정정)")
+        self.assertEqual(parts[0]["url"], self.report["rows"][1]["evidence_url"])
         for record in self.records():
             self.assertNotIn(record.text, json.dumps(msg, ensure_ascii=False))
             self.assertNotIn(record.url, json.dumps(msg, ensure_ascii=False))
+
+    def test_older_layout_is_updated_even_with_unchanged_schedule(self):
+        with connection(self.table.database, write=True) as db:
+            set_value(db, "evidence", {"records": [], "unavailable": ["figma"]})
+            set_value(db, "agreement_schedules", {r["slot"]: "합의 확인 불가" for r in self.report["rows"]})
+        slack = MagicMock()
+        slack.call.return_value = {"messages": [{"ts": self.table.ts, "user": "BOT",
+                                   "blocks": [{"block_id": "inspection-marker-1"}]}]}
+        self.assertTrue(self.table.publish_notes(slack, "BOT"))
+        self.assertFalse(self.table.publish_notes(slack, "BOT"))
+        self.assertEqual([c.args[0] for c in slack.call.call_args_list], ["conversations.history", "chat.update"])
+
+    def test_correction_uses_last_effective_handoff_for_the_same_slot(self):
+        handoff, correction = [s for s in self.records() if s.source == "CH" and s.slot == "shop-detail"]
+        reverse = replace(correction, id="later", at="2027-01-01", schedule="이번 배포", corrects=correction.id)
+        final = replace(correction, id="latest", at="2027-01-02", corrects=handoff.id)
+        self.assertEqual(conclusion([reverse, handoff, correction]), "이번 배포 확정 (다음 배포에서 정정)")
+        self.assertEqual(conclusion([final, reverse, handoff, correction]), "다음 배포 확정 (이번 배포에서 정정)")
+        self.assertEqual(conclusion([handoff]), "이번 배포 인계")
+        self.assertEqual(conclusion([replace(correction, corrects=""), handoff]), "일정 상충, 담당자 확인 필요")
+
+    def test_observation_versions_and_uncertain_results(self):
+        report = {**self.report, "previous": {"label": "승인/v2"},
+                  "approved": {**self.report["approved"], "description": "몸통 색을 진보라 #3B2E6E에서 주황 #FF5A36으로 변경"}}
+        row = report["rows"][0]
+        for status, reason, expected in [
+            ("mismatch", "실제 썸네일의 픽셀이 이전 승인본과만 일치합니다.", "진보라 v2 썸네일이 남아 있음"),
+            ("match", "실제 썸네일의 픽셀이 현재 승인본과 일치합니다.", "주황 v3 승인 썸네일이 보임"),
+            ("partial", "일부 칸만 반영됐습니다.", "일부 칸만 반영됐습니다."),
+            ("review", "관측 이미지를 읽을 수 없습니다.", "관측 이미지를 읽을 수 없습니다."),
+        ]:
+            with self.subTest(status=status):
+                report["rows"] = [dict(row, status=status, reason=reason)]
+                msg = message_content(report, "id")
+                self.assertIn("관측  " + expected + "\n일정  합의 확인 불가", msg["text"])
 
     def test_socket_receives_source_messages_without_writing(self):
         bot, refresh = MagicMock(), MagicMock()

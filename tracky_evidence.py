@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 from figma_client import FigmaClient, FigmaError
 from figma_watch import connection, get_value, set_value
-from slack_publisher import SlackClient, SlackError, message_content
+from slack_publisher import SlackClient, SlackError, message_content, schedule_receipt
 from tracky_agreement import Statement, link_sources, schedules_for, stored_schedules
 
 
@@ -141,11 +141,12 @@ class EvidenceTable:
                 return False
             report = self.report(db)
             schedules = stored_schedules(report, data)
-            if schedules == get_value(db, "agreement_schedules"):
+            receipt = schedule_receipt(get_value(db, "sequence"), schedules)
+            if receipt == get_value(db, "agreement_schedules"):
                 return False
             # 응답 유실 후 재시도도 같은 블록 표식으로 대조한다.
             claim = get_value(db, "claim")["marker"]
-            digest = hashlib.sha256(json.dumps(schedules, sort_keys=True).encode()).hexdigest()[:20]
+            digest = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()[:20]
             marker = f"{claim}-{get_value(db, 'sequence')}-evidence-{digest}"
             history = client.call("conversations.history", {"channel": self.channel, "oldest": self.ts,
                                   "latest": self.ts, "inclusive": "true", "limit": 1})
@@ -156,7 +157,7 @@ class EvidenceTable:
             if marker != first:
                 content = message_content(report, marker, schedules)
                 client.call("chat.update", {"channel": self.channel, "ts": self.ts, **content}, write=True)
-            set_value(db, "agreement_schedules", schedules)
+            set_value(db, "agreement_schedules", receipt)
             return marker != first
 
 

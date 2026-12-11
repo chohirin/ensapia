@@ -1,11 +1,12 @@
 """검수 결과를 한 채널에 게시하고 이후 결과로 같은 메시지를 갱신한다."""
 
 import json
+import re
 import sqlite3
 import time
 from http.client import HTTPException
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -97,6 +98,41 @@ def raw_cell(text):
     return {"type": "raw_text", "text": text}
 
 
+def observation(report, row):
+    status = row["status"]
+    reason = row["reason"]
+    # 부위 검사나 불확실한 판정은 검사기가 남긴 구체적인 이유를 보존한다.
+    if status not in ("match", "mismatch") or row["slot"] not in ("shop-list", "shop-detail"):
+        return reason
+    if not (reason.startswith("실제 썸네일") or reason.startswith("변경 대상 ") and row.get("pixel_status") == status):
+        return reason
+    snapshot = report.get("previous" if status == "mismatch" else "approved") or {}
+    version = snapshot.get("page") or snapshot.get("label", "").rsplit("/", 1)[-1]
+    if not version:
+        return reason
+    # 승인 설명에 이전·현재 색과 색상 코드가 함께 명시된 경우에만 이름을 사용한다.
+    colors = re.search(r"색을\s+([가-힣]+)\s+#[0-9a-fA-F]{6}에서\s+([가-힣]+)\s+#[0-9a-fA-F]{6}(?:으)?로",
+                       report["approved"].get("description") or "")
+    color = colors.group(1 if status == "mismatch" else 2) + " " if colors else ""
+    return color + version + (" 썸네일이 남아 있음" if status == "mismatch" else " 승인 썸네일이 보임")
+
+
+def observation_cell(description, schedule, source_url):
+    label = {"type": "text", "text": "관측", "style": {"bold": True}}
+    # 시연용 .example 주소는 실제로 열리는 관측 자료처럼 표시하지 않는다.
+    url = urlsplit(source_url or "")
+    if url.scheme in ("https", "http") and url.hostname and not url.hostname.endswith(".example"):
+        label = {"type": "link", "url": source_url, "text": "관측", "style": {"bold": True}}
+    elements = [label, {"type": "text", "text": "  " + description + "\n"},
+                {"type": "text", "text": "일정", "style": {"bold": True}},
+                {"type": "text", "text": "  " + schedule}]
+    return {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": elements}]}
+
+
+def schedule_receipt(sequence, schedules):
+    return {"layout": "observation-and-schedule", "sequence": sequence, "schedules": schedules}
+
+
 def message_content(report, block_id, schedules=None):
     counts = report["counts"]
     total = report["total"]
@@ -107,23 +143,25 @@ def message_content(report, block_id, schedules=None):
                f"반영 완료 {counts['match']}/{total} · 미반영 {counts['mismatch']}"
                + (f" · 부분 반영 {counts['partial']}" if counts.get("partial") else "")
                + f" · 확인 필요 {counts['review']}")
-    rows = [[raw_cell(title) for title in ("위치", "담당자", "이미지 반영", "배포 일정", "판정 이유", "관측 근거")]]
+    rows = [[raw_cell(title) for title in ("위치", "담당자", "이미지 반영", "관측 근거·일정")]]
     notes = []
     fallback = [summary, approved["url"]]
     for row in report["rows"]:
         status = status_labels[row["status"]]
         schedule = (schedules or {}).get(row["slot"], "합의 확인 불가")
-        fallback.append(f"{row['label']} · {status} · {schedule}")
-        cells = [raw_cell(value) for value in (row["label"], row["owner"], status, schedule, row["reason"])]
         source = ((report.get("unity") or {}).get("surfaces") or {}).get(row["slot"])
-        if source:
-            cells.append(raw_cell(source["error"] or source["asset_path"]))
-        else:
-            cells.append(rich_link(row["evidence_url"], "위치 근거 (샘플)"))
+        description = observation(report, row)
+        if source and source.get("error"):
+            description = source["error"]
+        fallback.append(f"{row['label']} · {status}\n관측  {description}\n일정  {schedule}")
+        cells = [raw_cell(value) for value in (row["label"], row["owner"], status)]
+        cells.append(observation_cell(description, schedule, None if source else row.get("evidence_url")))
+        if source and source.get("asset_path"):
+            notes.append(f"{row['label']} 관측 파일 · {source['asset_path']}")
         rows.append(cells)
         if row["status"] != "match":
-            notes.append(f"{row['label']} ({row['owner']}) · {row['reason']}")
-            notes += [f"  {line}" for line in (row.get("lines") or [])[1:2]]
+            for line in (row.get("lines") or [])[1:2]:
+                notes.append(f"{row['label']} · {line}")
     if report.get("unity"):
         notes.append(f"관측 입력은 연습용 Unity 프로젝트가 {report['unity']['exported_at']}에 내보낸 그림입니다."
                      " 실제 게임이 아닙니다.")
@@ -132,7 +170,7 @@ def message_content(report, block_id, schedules=None):
     blocks = [
         {"type": "section", "block_id": block_id, "text": {"type": "plain_text", "text": summary}},
         rich_link(approved["url"], "Figma 승인 썸네일 · " + approved["label"]),
-        {"type": "table", "rows": rows, "column_settings": [{"is_wrapped": True}] * len(rows[0])},
+        {"type": "table", "rows": rows, "column_settings": [{"is_wrapped": False}] * 3 + [{"is_wrapped": True}]},
         {"type": "section", "text": {"type": "plain_text", "text": "\n".join(notes)[:block_limit]}},
     ]
     notices = summary_lines(report.get("notices"))
@@ -203,7 +241,7 @@ class SlackPublisher:
                 if not ts:
                     raise SlackError("최초 게시 응답 미확인 · 기존 표를 찾는 중입니다.")
             if ts:
-                set_value(db, "agreement_schedules", schedules)
+                set_value(db, "agreement_schedules", schedule_receipt(report["sequence"], schedules))
                 set_value(db, "ts", ts)
                 set_value(db, "sequence", report["sequence"])
         if rejected:

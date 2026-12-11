@@ -142,21 +142,32 @@ def link_sources(report, settings, comments, channels):
 
 
 def conclusion(records):
-    active = {(s.source, s.id): s for s in records if s.kind != "제안"}
-    replacements = {}
-    for s in sorted(records, key=lambda entry: entry.at):
-        if s.corrects:
-            target = (s.source, s.corrects)
-            active.pop(target, None)
-            if target in replacements:
-                active.pop(replacements[target], None)
-            replacements[target] = (s.source, s.id)
+    active = {}
+    roots = {}
+    corrected_from = {}
+    for s in sorted(records, key=lambda entry: (entry.at, entry.source, entry.id)):
+        if s.kind == "제안":
+            continue
+        key = (s.source, s.id)
+        # 원래 인계나 그 정정을 다시 정정해도 같은 발언 묶음에서 최신 일정을 취한다.
+        root = roots.get((s.source, s.corrects), key)
+        previous = active.get(root)
+        if previous and previous.schedule != s.schedule:
+            corrected_from[root] = previous.schedule
+        roots[key] = root
+        active[root] = s
     schedules = {s.schedule for s in active.values()}
     if len(schedules) > 1:
         return "일정 상충, 담당자 확인 필요"
     if active:
         schedule = next(iter(schedules))
-        return schedule + (" 확정" if any(s.kind in ("확정", "정정") for s in active.values()) else " 인계")
+        confirmed = any(s.kind in ("확정", "정정") for s in active.values())
+        summary = schedule + (" 확정" if confirmed else " 인계")
+        corrections = [root for root in active if root in corrected_from]
+        if corrections:
+            latest = max(corrections, key=lambda root: (active[root].at, root))
+            summary += f" ({corrected_from[latest]}에서 정정)"
+        return summary
     return "일정 제안, 담당자 확인 필요" if records else ""
 
 

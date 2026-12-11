@@ -122,7 +122,7 @@ Figma 댓글과 Slack DM을 포함한 대화는 적용 시점과 예외 합의�
 
 ### Slack 검수표의 이미지 반영과 배포 일정
 
-개발팀은 기존 메시지의 각 행에서 **이미지 반영**과 **배포 일정**을 함께 읽는다. Tracky는 Figma 댓글과 두 디자인 채널의 담당자 발언을 수집해 위치별 일정을 요약한다. 정정이 도착하면 같은 메시지에서 일정만 갱신한다. 필요한 출처를 읽을 수 없으면 ‘합의 확인 불가’, 수집은 했지만 해당 일정이 없으면 ‘일정 미확정’으로 표시한다.
+개발팀은 기존 메시지의 각 행에서 **이미지 반영**을 확인하고, 같은 행의 **관측 근거·일정** 칸에서 두 줄을 읽는다. 첫 줄에는 관측된 그림이나 판정 이유를, 둘째 줄에는 최종 배포 일정을 표시한다. 담당자가 일정을 바꾼 경우 연결된 이전 인계의 일정을 괄호에 덧붙인다. Tracky는 Figma 댓글과 두 디자인 채널의 담당자 발언을 수집해 위치별 일정을 요약한다. 정정이 도착하면 같은 메시지에서 일정만 갱신한다. 필요한 출처를 읽을 수 없으면 ‘합의 확인 불가’, 수집은 했지만 해당 일정이 없으면 ‘일정 미확정’으로 표시한다.
 
 - 원본 채널과 게시 채널에 봇을 초대하고 `chat:write`, `channels:history`, `groups:history`를 설정한다. Socket Mode 앱 토큰은 `connections:write`를 사용한다. Event Subscriptions의 `message.channels`, `message.groups`는 입력 채널의 변경을 전달한다. 시작 시와 주기적으로 메시지와 답글을 다시 읽는다. 봇이 채널 스레드를 읽을 수 없으면 해당 채널에 권한이 있는 같은 워크스페이스의 `TRACKY_SLACK_HISTORY_TOKEN`을 사용할 수 있다.
 - Figma 수집용 토큰은 실행 환경의 `FIGMA_TOKEN` 또는 macOS 로그인 키체인 서비스 `ENSAPIA Tracky Figma`에서 읽는다. `figma_keychain_account`가 설정된 경우 지정한 계정을 우선한다.
@@ -165,4 +165,4 @@ python review_server.py --figma-file "$FIGMA_FILE" --samples "$ORIGINAL_SAMPLES"
   --unity-project "$UNITY_PROJECT" --slack-channel "$CHANNEL" --post-to-slack --resume-message "$MESSAGE_TS"
 ```
 
-Unity의 `moonlight-hat.asset`에서 List Thumbnail을 v3, Detail Thumbnail을 v2로 저장하면 다음 검사에서 목록만 반영 완료가 된다. Detail Thumbnail도 v3로 저장하면 두 행이 반영 완료가 된다. 일정 열은 두 단계 모두 담당자의 마지막 합의를 따른다.
+Unity의 `moonlight-hat.asset`에서 List Thumbnail을 v3, Detail Thumbnail을 v2로 저장하면 다음 검사에서 목록만 반영 완료가 된다. Detail Thumbnail도 v3로 저장하면 두 행이 반영 완료가 된다. 같은 칸의 일정 줄은 두 단계 모두 담당자의 마지막 합의를 따른다.
