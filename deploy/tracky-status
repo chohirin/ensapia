@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+project=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+access="$project/.integration/azure-access"
+host=${TRACKY_SSH_HOST:-$(cat "$access/host")}
+exec ssh -T -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+    -o ConnectTimeout=12 -o "UserKnownHostsFile=$access/known_hosts" -i "$access/tracky-admin" \
+    "trackyadmin@$host" 'if ! systemctl is-active --quiet tracky; then
+        printf "Tracky 서비스 기동 실패 · "; systemctl show tracky -p ActiveState -p Result -p ExecMainStatus --value | xargs
+    fi
+    sudo -n -u tracky /opt/tracky/.venv/bin/python -B /opt/tracky/tracky_status.py /var/lib/tracky'

@@ -44,7 +44,7 @@ def set_value(db, key, value):
 
 class ApprovalWatch:
     def __init__(self, client, file_key, change, state_dir, mock_dir, *,
-                 prefix, card_name, layer_name, approver_id=None, channel_id=None):
+                 prefix, card_name, layer_name, approver_id=None, channel_id=None, database=None):
         self.client = client
         self.file_key = file_key
         self.change = change
@@ -67,7 +67,7 @@ class ApprovalWatch:
                     card_name, layer_name, approver_id, str(mock_dir.resolve())]
         key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
         state_dir.mkdir(parents=True, exist_ok=True)
-        self.database = state_dir / (key + ".sqlite3")
+        self.database = database if database is not None else state_dir / (key + ".sqlite3")
         with connection(self.database) as db:
             db.executescript("""
                 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);

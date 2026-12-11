@@ -166,3 +166,9 @@ python review_server.py --figma-file "$FIGMA_FILE" --samples "$ORIGINAL_SAMPLES"
 ```
 
 Unity의 `moonlight-hat.asset`에서 List Thumbnail을 v3, Detail Thumbnail을 v2로 저장하면 다음 검사에서 목록만 반영 완료가 된다. Detail Thumbnail도 v3로 저장하면 두 행이 반영 완료가 된다. 같은 칸의 일정 줄은 두 단계 모두 담당자의 마지막 합의를 따른다.
+
+## 팀 검수 서버 실행
+
+팀원은 기존 Slack 검수표에서 위치별 이미지 판정과 일정을 확인한다. Unity 저장본은 HTTPS로 수신한다. 운영자는 Mac 터미널에서 `./deploy/tracky-status`로 최근 검수와 Slack 처리 결과를 확인한다.
+
+저장소 루트에 `.env.example`을 `.env`로 복사한 뒤 필요한 값을 입력한다. 소스 체크아웃에서 `python deployed_review.py`와 `python unity_transfer.py unity-shop`은 이 파일을 읽는다. Unity PC에는 `TRACKY_PUBLIC_URL`과 `TRACKY_UPLOAD_TOKEN`만 둔다. 서버에는 기존 검수표의 이력 복사본도 필요하다. 첫 배포, 로컬 봇에서 운영 서버로 전환하는 순서, 재시작과 로그 확인은 [팀 서버 운영 방법](deploy/README.md)에 있다.

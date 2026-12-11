@@ -4,6 +4,7 @@ import json
 import re
 import sqlite3
 import time
+from datetime import datetime, timezone
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
@@ -180,11 +181,27 @@ def message_content(report, block_id, schedules=None):
     return {"text": "\n".join(fallback), "blocks": blocks}
 
 
+def quiet_repeat(report, previous, schedules, receipt):
+    """Only an identical, fully inspected Unity result with confirmed schedules can be silent."""
+    unity = report.get("unity") or {}
+    if not previous or not unity or not report["rows"] or not receipt or receipt.get("schedules") != schedules:
+        return False
+    if not all(row["status"] == "match" and not row.get("notes")
+               and schedules[row["slot"]].startswith(("이번 배포 확정", "다음 배포 확정")) for row in report["rows"]):
+        return False
+    if report.get("notices") or not unity.get("surfaces") or report["total"] != len(report["rows"]):
+        return False
+    fields = ("release_id", "item", "approved", "previous", "change_summary", "rows", "counts", "notices")
+    return (all(report.get(key) == previous.get(key) for key in fields)
+            and unity["surfaces"] == (previous.get("unity") or {}).get("surfaces"))
+
+
 class SlackPublisher:
-    def __init__(self, watch, client):
+    def __init__(self, watch, client, *, quiet_repeats=False):
         self.watch = watch
         self.channel = watch.channel_id
         self.client = client
+        self.quiet_repeats = quiet_repeats
         self.user_id = None
         self.database = watch.database.with_suffix(f".{self.channel}.slack.sqlite3")
         with connection(self.database) as db:
@@ -200,7 +217,9 @@ class SlackPublisher:
         # 게시 요청 전에 고유 표식을 디스크에 남긴다. 응답 유실/재시작은 같은 표식을 복구한다.
         with connection(self.database, write=True) as db:
             sequence = get_value(db, "sequence") or 0
-            reports = self.watch.results_after(sequence)
+            receipt = get_value(db, "delivery") or {}
+            processed = max(sequence, receipt.get("sequence", 0))
+            reports = self.watch.results_after(processed)
             if not reports:
                 return False
             report = reports[0]
@@ -214,10 +233,19 @@ class SlackPublisher:
 
         rejected = None
         with connection(self.database, write=True) as db:
-            if (get_value(db, "sequence") or 0) != sequence or get_value(db, "claim") != claim:
+            if ((get_value(db, "sequence") or 0) != sequence or (get_value(db, "delivery") or {}) != receipt
+                    or get_value(db, "claim") != claim):
                 return True
             ts = get_value(db, "ts")
             schedules = stored_schedules(report, get_value(db, "evidence"))
+            delivery = {"sequence": report["sequence"], "at": datetime.now(timezone.utc).isoformat(),
+                        "action": "updated" if ts else "posted"}
+            if ts and sequence and self.quiet_repeats:
+                prior = self.watch.results_after(sequence - 1)
+                if prior and prior[0]["sequence"] == sequence and quiet_repeat(
+                        report, prior[0], schedules, get_value(db, "agreement_schedules")):
+                    set_value(db, "delivery", dict(delivery, action="skipped"))
+                    return True
             if ts:
                 content = message_content(report, f"{claim['marker']}-{report['sequence']}",
                                           schedules)
@@ -244,6 +272,7 @@ class SlackPublisher:
                 set_value(db, "agreement_schedules", schedule_receipt(report["sequence"], schedules))
                 set_value(db, "ts", ts)
                 set_value(db, "sequence", report["sequence"])
+                set_value(db, "delivery", delivery)
         if rejected:
             raise rejected
         return True
