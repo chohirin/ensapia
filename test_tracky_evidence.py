@@ -1,4 +1,4 @@
-"""Figma/Slack API 경계와 PR #9 게시 DB를 포함한 근거 조회 회귀 검사."""
+"""Figma/Slack API 경계와 PR #9 게시 DB를 포함한 배포 일정 회귀 검사."""
 
 import json
 import tempfile
@@ -8,9 +8,8 @@ from unittest.mock import MagicMock, patch
 
 from figma_watch import connection, set_value
 from slack_publisher import SlackError
-from tracky_agreement import identifies, link_sources, notes_for
-from tracky_evidence import EvidenceTable, channel_messages, visible_records
-from tracky_modal import EvidenceModal, start_socket
+from tracky_agreement import identifies, link_sources, schedules_for
+from tracky_evidence import EvidenceTable, channel_messages, start_socket
 
 
 def comment(cid, text, user, parent="", node="card"):
@@ -61,9 +60,9 @@ class AgreementTest(unittest.TestCase):
 
     def test_timeline_and_correction(self):
         records = self.records()
-        notes = notes_for(self.report, records[:-1], [])
-        self.assertEqual(notes, ["상점 목록 · 이번 배포 확정", "상점 상세 · 일정 상충, 담당자 확인 필요"])
-        self.assertEqual(notes_for(self.report, records, [])[-1], "상점 상세 · 다음 배포 확정")
+        notes = schedules_for(self.report, records[:-1], [])
+        self.assertEqual(notes, {"shop-list": "이번 배포 확정", "shop-detail": "일정 상충, 담당자 확인 필요"})
+        self.assertEqual(schedules_for(self.report, records, [])["shop-detail"], "다음 배포 확정")
         self.assertEqual(records[-1].corrects, self.channels["CH"][0]["ts"])
         self.channels["CH"].reverse()
         self.assertEqual(self.records(), records)
@@ -98,51 +97,16 @@ class AgreementTest(unittest.TestCase):
         self.assertIn("thread_ts=", result[-1]["permalink"])
         self.assertEqual(fake.call.call_args_list[-1].args[1]["cursor"], "next")
 
-    def test_write_read_separation_acl_and_redaction(self):
-        records = self.records()
-        with connection(self.table.database, write=True) as db:
-            set_value(db, "evidence", {"records": [s.record() for s in records], "unavailable": []})
-        slack = MagicMock()
-        slack.call.return_value = {"members": ["full"]}
-        by_id = {c["id"]: c for c in self.comments}
-        def oauth(team, user, key):
-            return by_id if user == "full" else {}
-        ui = EvidenceModal([self.table], slack, oauth)
-        def answer(slot, user):
-            body = {"team": {"id": "T"}, "user": {"id": user}, "view": {
-                "private_metadata": json.dumps(["T", "CDEV", self.table.ts, user]), "state": {"values": {
-                    "location": {"slot": {"selected_option": {"value": slot}}},
-                    "question": {"ask": {"value": "왜 일정 상충인가요?"}}}}}}
-            return json.dumps(ui.answer(body), ensure_ascii=False)
-        full, limited = answer("shop-detail", "full"), answer("shop-detail", "limited")
-        self.assertIn("다르게 전달", full)
-        for secret in ["디자인design", self.comments[1]["message"], "www.figma.com", "10:00:02"]:
-            self.assertIn(secret, full)
-            self.assertNotIn(secret, limited)
-        self.assertIn("열람 가능한 근거만으로", limited)
-        self.assertIn("다음 배포", limited)
-        self.assertNotIn(self.channels["CP"][0]["permalink"], answer("shop-list", "limited"))
-        self.assertIn(self.channels["CP"][0]["permalink"], answer("shop-list", "full"))
-        self.assertTrue(all(call.args[0] == "conversations.members" for call in slack.call.call_args_list))
+    def test_existing_report_receipt_is_required(self):
+        from review_server import resume_report
+        watch = MagicMock(database=self.table.report_db, channel_id="CDEV")
+        watch.results_after.return_value = [dict(self.report, sequence=1)]
+        resume_report(watch, self.table.ts)
+        with self.assertRaises(ValueError):
+            resume_report(watch, "102.000001")
 
-    def test_closed_on_source_or_membership_failure(self):
-        records = self.records()
+    def test_schedule_cells_and_same_message_after_lost_ack(self):
         slack = MagicMock()
-        slack.call.side_effect = SlackError("권한 없음")
-        result = visible_records(self.table, "user", "shop-list", records, ["figma"], slack, None)
-        self.assertEqual(result, [])
-        self.assertTrue(all("합의 확인 불가" in note for note in notes_for(self.report, records, ["CP"])))
-
-    def test_shortcut_context_and_same_message_after_lost_ack(self):
-        slack = MagicMock()
-        ui = EvidenceModal([self.table], slack)
-        def open_for(team, ts):
-            ui.open({"team": {"id": team}, "channel": {"id": "CDEV"}, "message": {"ts": ts},
-                     "user": {"id": "U"}, "trigger_id": "trigger"})
-            return slack.call.call_args.args[1]["view"]
-        self.assertIn("submit", open_for("T", self.table.ts))
-        self.assertNotIn("submit", open_for("T", "other"))
-        self.assertNotIn("submit", open_for("other", self.table.ts))
         with connection(self.table.database, write=True) as db:
             set_value(db, "evidence", {"records": [s.record() for s in self.records()], "unavailable": []})
         msg = {"ts": self.table.ts, "user": "BOT", "blocks": [{"block_id": "inspection-marker-1"}]}
@@ -165,30 +129,11 @@ class AgreementTest(unittest.TestCase):
         self.assertIn("반영 완료 0/2", msg["text"])
         self.assertEqual(self.table.read()[0], self.report)
 
-    def test_socket_shortcut_and_private_submission_ack(self):
-        bot = MagicMock()
-        bot.token = "test"
-        with patch("slack_sdk.socket_mode.SocketModeClient") as factory:
-            socket = factory.return_value
-            socket.socket_mode_request_listeners = []
-            start_socket(bot, [self.table], "test-app")
-            socket.connect.assert_called_once()
-            receive, = socket.socket_mode_request_listeners
-            request = MagicMock(type="interactive", envelope_id="envelope")
-            request.payload = {"type": "message_action", "callback_id": "tracky_evidence",
-                               "team": {"id": "T"}, "channel": {"id": "CDEV"},
-                               "message": {"ts": self.table.ts}, "user": {"id": "U"}, "trigger_id": "trigger"}
-            receive(socket, request)
-            view = bot.call.call_args.args[1]["view"]
-            self.assertEqual(bot.call.call_args.args[0], "views.open")
-            self.assertIsNone(socket.send_socket_mode_response.call_args.args[0].payload)
-            request.payload = {"type": "view_submission", "team": {"id": "T"}, "user": {"id": "U"},
-                               "view": {**view, "id": "V", "state": {"values": {
-                                   "location": {"slot": {"selected_option": {"value": "shop-detail"}}},
-                                   "question": {"ask": {"value": "왜 일정 상충인가요?"}}}}}}
-            receive(socket, request)
-            self.assertEqual(socket.send_socket_mode_response.call_args.args[0].payload["response_action"], "update")
-            self.assertEqual([c.args[0] for c in bot.call.call_args_list], ["views.open", "views.update"])
+        rows = next(b["rows"] for b in msg["blocks"] if b["type"] == "table")
+        self.assertEqual([cell["text"] for cell in rows[2][2:4]], ["미반영", "다음 배포 확정"])
+        for record in self.records():
+            self.assertNotIn(record.text, json.dumps(msg, ensure_ascii=False))
+            self.assertNotIn(record.url, json.dumps(msg, ensure_ascii=False))
 
     def test_socket_receives_source_messages_without_writing(self):
         bot, refresh = MagicMock(), MagicMock()
@@ -225,33 +170,12 @@ class AgreementTest(unittest.TestCase):
         self.table.collect(slack, figma, "https://test.slack.com/")
         report, saved, failures = self.table.read()
         self.assertEqual(failures, ["CP"])
+        self.assertEqual(set(schedules_for(report, saved, failures).values()), {"합의 확인 불가"})
         self.assertTrue(any(s.source == "CP" for s in saved))
         failed.clear()
         self.table.collect(slack, figma, "https://test.slack.com/")
         self.assertEqual(self.table.read()[0], self.report)
         self.assertFalse(self.table.read()[2])
-
-    def test_two_registered_tables_and_workspace_scoped_oauth(self):
-        import shutil
-        other_dir = self.directory / "other"
-        other_dir.mkdir()
-        for p in self.directory.glob("*.sqlite3"):
-            shutil.copy(p, other_dir / p.name)
-        other_settings = {**self.settings, "message_ts": "102.123", "release": "release-two"}
-        with connection(other_dir / other_settings["publisher_db"], write=True) as db:
-            set_value(db, "ts", "102.123")
-            set_value(db, "permalink", "https://test.slack.com/archives/CDEV/p102123")
-        with connection(other_dir / "watch.sqlite3", write=True) as db:
-            db.execute("update reports set handoff=?", (json.dumps({**self.report, "release_id": "release-two"}),))
-        other = EvidenceTable(other_settings, other_dir, "T")
-        slack = MagicMock()
-        ui = EvidenceModal([other, self.table], slack)
-        for tab in [other, self.table]:
-            ui.open({"team": {"id": "T"}, "channel": {"id": "CDEV"}, "message": {"ts": tab.ts},
-                     "user": {"id": "U"}, "trigger_id": "trigger"})
-            view = slack.call.call_args.args[1]["view"]
-            self.assertIn(tab.settings["release"], view["blocks"][0]["text"]["text"])
-            self.assertEqual(json.loads(view["private_metadata"]), [*tab.key, "U"])
 
     def test_ambiguous_or_late_schedule(self):
         self.channels["CP"][0]["text"] = "day-hat hat 상점 목록 다음 배포는 미확정입니다."
@@ -260,4 +184,4 @@ class AgreementTest(unittest.TestCase):
         latest = {**correction, "ts": "1796998199.100001", "text": "정정합니다. 상세는 이번 배포입니다."}
         self.channels["CH"] = [latest, correction, parent]
         # 실제 마지막 정정은 Figma 확답과 다시 상충한다.
-        self.assertIn("일정 상충", notes_for(self.report, self.records(), [])[-1])
+        self.assertIn("일정 상충", schedules_for(self.report, self.records(), [])["shop-detail"])

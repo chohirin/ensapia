@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -11,7 +12,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from figma_client import FigmaClient
-from figma_watch import ApprovalWatch
+from figma_watch import ApprovalWatch, connection, get_value
 from figma_webhook import FigmaWebhook
 from notice_watch import NoticeWatch
 from review_ui import render_review, render_watch
@@ -106,6 +107,19 @@ class ReviewHandler(BaseHTTPRequestHandler):
         self.send_content(content, content_type)
 
 
+def resume_report(watch, message_ts):
+    """지정한 기존 게시 영수증과 마지막 검사 대상이 같을 때만 이어 쓴다."""
+    receipt = watch.database.with_suffix(f".{watch.channel_id}.slack.sqlite3")
+    if receipt.is_file():
+        with connection(receipt) as db:
+            ts, sequence = get_value(db, "ts"), get_value(db, "sequence")
+        if ts == message_ts and sequence:
+            reports = watch.results_after(sequence - 1)
+            if reports and reports[0]["sequence"] == sequence and reports[0]["channel_id"] == watch.channel_id:
+                return
+    raise ValueError("이 입력·채널에 지정한 기존 검수표의 게시 영수증이 없습니다.")
+
+
 def main():
     parser = argparse.ArgumentParser(description="상점 검수 화면과 선택적 Figma 자동 감시")
     parser.add_argument("--figma-file", help="감시할 Figma 디자인 파일 키")
@@ -117,6 +131,9 @@ def main():
     parser.add_argument("--slack-channel", help="결과를 받을 개발팀 채널 ID")
     parser.add_argument("--post-to-slack", action="store_true",
                         help="지정한 채널에 최초 검수표를 게시하고 재검사로 갱신")
+    parser.add_argument("--state-dir", type=Path, default=root_dir / ".integration",
+                        help="기존 승인·검사·Slack 게시 DB가 있는 디렉터리")
+    parser.add_argument("--resume-message", help="기존 샘플 검수표 메시지 ID를 확인하고 같은 표를 계속 갱신")
     parser.add_argument("--samples", type=Path, default=mock_dir,
                         help="Figma 모드에서 사용할 샘플 JSON과 관측 SVG 폴더")
     parser.add_argument("--interval", type=int, default=60, help="자동 조회 간격(초)")
@@ -138,6 +155,8 @@ def main():
     webhook = None
     if args.post_to_slack and not (args.figma_file and args.slack_channel and os.getenv("SLACK_BOT_TOKEN")):
         parser.error("--post-to-slack에는 --figma-file, --slack-channel과 SLACK_BOT_TOKEN이 필요합니다.")
+    if args.resume_message and not args.post_to_slack:
+        parser.error("--resume-message에는 --post-to-slack과 기존 게시 채널이 필요합니다.")
     if args.watch_notices and (not args.figma_file or args.notice_interval < 60):
         parser.error("--watch-notices에는 --figma-file과 60초 이상의 조회 간격이 필요합니다.")
     if args.figma_webhook and not args.figma_file:
@@ -151,8 +170,8 @@ def main():
         if args.slack_channel and not re.fullmatch(r"[CG][A-Z0-9]+", args.slack_channel):
             parser.error("--slack-channel에는 채널 ID 하나를 지정하세요.")
         directory = args.samples.resolve()
-        if args.unity_project:
-            directory = prepare_samples(directory, root_dir / ".integration" / "unity").resolve()
+        if args.unity_project and not args.resume_message:
+            directory = prepare_samples(directory, args.state_dir / "unity").resolve()
         change = read_sample("change.json", directory)
         fields = {"release_id": change["release_id"], "item_id": change["item"]["id"]}
         try:
@@ -163,16 +182,27 @@ def main():
         if not prefix.strip() or not card_name.strip() or not args.thumbnail_name.strip():
             parser.error("승인 접두사, 상품 카드와 썸네일 이름은 필수입니다.")
         client = FigmaClient(args.figma_file, token)
-        watch = ApprovalWatch(client, args.figma_file, change, root_dir / ".integration", directory,
+        watch = ApprovalWatch(client, args.figma_file, change, args.state_dir, directory,
                               prefix=prefix, card_name=card_name, layer_name=args.thumbnail_name,
                               approver_id=args.approver_id, channel_id=args.slack_channel)
+        if args.resume_message:
+            try:
+                resume_report(watch, args.resume_message)
+            except ValueError as error:
+                parser.error(str(error))
+            if args.unity_project:
+                directory = prepare_samples(directory, args.state_dir / ("unity-" + watch.database.stem)).resolve()
+                cache = watch.mock_dir / "approved-cache"
+                if cache.is_dir():
+                    shutil.copytree(cache, directory / "approved-cache", dirs_exist_ok=True)
+                watch.mock_dir = directory
         watch.list_pages = not args.no_page_list
         if args.unity_project:
             watch.unity_watch = UnityWatch(args.unity_project, directory, change["item"]["id"],
                                            on_change=watch.observation_changed)
         if args.watch_notices:
             # 공지가 달라지면 재검사해 같은 Slack 메시지를 갱신한다. 게시한 표가 없으면 아무 일도 없다.
-            watch.notice_watch = NoticeWatch(root_dir / ".integration", on_change=watch.recheck)
+            watch.notice_watch = NoticeWatch(args.state_dir, on_change=watch.recheck)
         if args.post_to_slack:
             publisher = SlackPublisher(watch, SlackClient(os.environ["SLACK_BOT_TOKEN"]))
         print(f"승인 이름: {prefix}<페이지 이름> | 카드: {card_name}", flush=True)
@@ -190,7 +220,7 @@ def main():
                              daemon=True).start()
         if args.figma_webhook:
             watch.poll_note = f"Figma를 {args.interval}초마다 확인합니다."
-            webhook = FigmaWebhook(watch, token, root_dir / ".integration",
+            webhook = FigmaWebhook(watch, token, args.state_dir,
                                    port=args.webhook_port, public_url=args.webhook_url)
             threading.Thread(target=webhook.start, daemon=True).start()
         if publisher:

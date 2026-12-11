@@ -1,4 +1,4 @@
-"""기존 Slack 검수표의 일정 근거 수집, 조회 및 특이사항 갱신."""
+"""기존 Slack 검수표의 일정 근거 수집과 위치별 배포 일정 갱신."""
 
 import argparse
 import hashlib
@@ -16,7 +16,7 @@ from urllib.parse import urlsplit
 from figma_client import FigmaClient, FigmaError
 from figma_watch import connection, get_value, set_value
 from slack_publisher import SlackClient, SlackError, message_content
-from tracky_agreement import Statement, link_sources, notes_for
+from tracky_agreement import Statement, link_sources, schedules_for, stored_schedules
 
 
 def keychain(service, account):
@@ -127,7 +127,7 @@ class EvidenceTable:
             if (get_value(db, "evidence_revision") or 0) != revision:
                 return
             old = get_value(db, "evidence") or {}
-            # 조회 실패 시 기존 근거는 보존한다. 실패한 소스는 모달에서 비공개로 처리한다.
+            # 조회 실패 시 기존 근거는 보존한다. 공용 검수표에는 합의 확인 불가로 표시한다.
             kept = [s for s in old.get("records", []) if s["source"] in failures]
             data = {"records": [s.record() for s in records] + kept, "unavailable": failures}
             if data != old:
@@ -140,12 +140,12 @@ class EvidenceTable:
             if not data:
                 return False
             report = self.report(db)
-            notes = notes_for(report, [Statement(**s) for s in data["records"]], data["unavailable"])
-            if notes == get_value(db, "agreement_notes"):
+            schedules = stored_schedules(report, data)
+            if schedules == get_value(db, "agreement_schedules"):
                 return False
             # 응답 유실 후 재시도도 같은 블록 표식으로 대조한다.
             claim = get_value(db, "claim")["marker"]
-            digest = hashlib.sha256(json.dumps(notes).encode()).hexdigest()[:20]
+            digest = hashlib.sha256(json.dumps(schedules, sort_keys=True).encode()).hexdigest()[:20]
             marker = f"{claim}-{get_value(db, 'sequence')}-evidence-{digest}"
             history = client.call("conversations.history", {"channel": self.channel, "oldest": self.ts,
                                   "latest": self.ts, "inclusive": "true", "limit": 1})
@@ -154,46 +154,30 @@ class EvidenceTable:
             if msg.get("user") != bot_user or not (first == claim or first.startswith(claim + "-")):
                 raise SlackError("원래 봇과 검수표 표식을 확인할 수 없습니다.")
             if marker != first:
-                content = message_content(report, marker, notes)
+                content = message_content(report, marker, schedules)
                 client.call("chat.update", {"channel": self.channel, "ts": self.ts, **content}, write=True)
-            set_value(db, "agreement_notes", notes)
+            set_value(db, "agreement_schedules", schedules)
             return marker != first
 
 
-def visible_records(table, user, slot, records, unavailable, slack, personal_comments):
-    cache = {}
-    allowed = []
-    for s in records:
-        if s.slot != slot or s.source in unavailable:
-            continue
-        try:
-            if s.source == "figma":
-                if "figma" not in cache:
-                    cache["figma"] = personal_comments(table.team, user, table.settings["file"])
-                # 삭제되거나 내용이 변경된 댓글의 과거 본문도 노출하지 않는다.
-                c = cache["figma"].get(s.id)
-                visible = c and c["message"] == s.text and c["user"]["id"] == s.author
-            elif table.settings["sources"].get(s.source) == "private":
-                if s.source not in cache:
-                    members = pages(slack, "conversations.members", {"channel": s.source}, "members")
-                    cache[s.source] = any(member == user for member in members)
-                visible = cache[s.source]
-            else:
-                visible = table.settings["sources"].get(s.source) == "public"
-        except (FigmaError, SlackError, OSError, ValueError, KeyError):
-            cache[s.source] = {} if s.source == "figma" else False
-            visible = False
-        if visible:
-            allowed.append(s)
-    return sorted(allowed, key=lambda s: s.at)
+def start_socket(bot, tables, app_token, refresh):
+    from slack_sdk import WebClient
+    from slack_sdk.socket_mode import SocketModeClient
+    from slack_sdk.socket_mode.response import SocketModeResponse
 
+    sources = {(table.team, channel) for table in tables for channel in table.settings["sources"]}
+    socket = SocketModeClient(app_token=app_token, web_client=WebClient(token=bot.token))
 
-def personal_comments(team, user, file_key):
-    token = keychain("ENSAPIA Tracky Figma OAuth", f"{team}/{user}")
-    if not token:
-        return {}
-    viewer = FigmaClient(file_key, token, oauth=True)
-    return {c["id"]: c for c in viewer.get(viewer.file_path + "/comments")["comments"]}
+    def receive(client, request):
+        client.send_socket_mode_response(SocketModeResponse(envelope_id=request.envelope_id))
+        if request.type == "events_api":
+            event = request.payload.get("event", {})
+            if event.get("type") == "message" and (request.payload.get("team_id"), event.get("channel")) in sources:
+                refresh()
+
+    socket.socket_mode_request_listeners.append(receive)
+    socket.connect()
+    return socket
 
 
 def main():
@@ -217,7 +201,7 @@ def main():
             print(report["release_id"], report["item"]["id"], "읽기 실패", failed)
             for key, utterance in groupby(timeline, key=lambda s: (s.at, s.source, s.id)):
                 history.extend(utterance)
-                print(key[0], notes_for(report, history, failed))
+                print(key[0], schedules_for(report, history, failed))
         return
     if not os.getenv("SLACK_BOT_TOKEN") or not (args.once or os.getenv("SLACK_APP_TOKEN")):
         parser.error("SLACK_BOT_TOKEN이 필요하며 Socket Mode 실행 시 SLACK_APP_TOKEN도 필요합니다.")
@@ -237,13 +221,12 @@ def main():
             table.collect(bot, figma, identity["url"], reader)
             updated = args.apply and table.publish_notes(bot, identity["user_id"])
             report, records, failed = table.read()
-            print(report["release_id"], notes_for(report, records, failed),
+            print(report["release_id"], schedules_for(report, records, failed),
                   "읽기 실패", failed, "표 갱신", bool(updated), flush=True)
 
     if args.once:
         poll()
         return
-    from tracky_modal import start_socket
     refresh = threading.Event()
     socket = start_socket(bot, tables, os.environ["SLACK_APP_TOKEN"], refresh.set)
     try:

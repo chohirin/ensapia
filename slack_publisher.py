@@ -12,6 +12,7 @@ from uuid import uuid4
 from figma_watch import connection, get_value, set_value
 from notice_watch import summary_lines
 from review_ui import status_labels
+from tracky_agreement import stored_schedules
 
 
 # Slack이 글 블록 하나에 받는 글자 수. 넘으면 메시지 전체가 거부된다.
@@ -96,7 +97,7 @@ def raw_cell(text):
     return {"type": "raw_text", "text": text}
 
 
-def message_content(report, block_id, agreement_notes=None):
+def message_content(report, block_id, schedules=None):
     counts = report["counts"]
     total = report["total"]
     item = report["item"]
@@ -106,13 +107,14 @@ def message_content(report, block_id, agreement_notes=None):
                f"반영 완료 {counts['match']}/{total} · 미반영 {counts['mismatch']}"
                + (f" · 부분 반영 {counts['partial']}" if counts.get("partial") else "")
                + f" · 확인 필요 {counts['review']}")
-    rows = [[raw_cell(title) for title in ("위치", "담당자", "판정", "이유", "근거")]]
+    rows = [[raw_cell(title) for title in ("위치", "담당자", "이미지 반영", "배포 일정", "판정 이유", "관측 근거")]]
     notes = []
     fallback = [summary, approved["url"]]
     for row in report["rows"]:
         status = status_labels[row["status"]]
-        fallback.append(f"{row['label']} · {status}")
-        cells = [raw_cell(value) for value in (row["label"], row["owner"], status, row["reason"])]
+        schedule = (schedules or {}).get(row["slot"], "합의 확인 불가")
+        fallback.append(f"{row['label']} · {status} · {schedule}")
+        cells = [raw_cell(value) for value in (row["label"], row["owner"], status, schedule, row["reason"])]
         source = ((report.get("unity") or {}).get("surfaces") or {}).get(row["slot"])
         if source:
             cells.append(raw_cell(source["error"] or source["asset_path"]))
@@ -122,11 +124,6 @@ def message_content(report, block_id, agreement_notes=None):
         if row["status"] != "match":
             notes.append(f"{row['label']} ({row['owner']}) · {row['reason']}")
             notes += [f"  {line}" for line in (row.get("lines") or [])[1:2]]
-    if agreement_notes is None:
-        notes.append("댓글·대화 합의는 미수집입니다.")
-    else:
-        notes.extend(agreement_notes)
-        fallback.extend(agreement_notes)
     if report.get("unity"):
         notes.append(f"관측 입력은 연습용 Unity 프로젝트가 {report['unity']['exported_at']}에 내보낸 그림입니다."
                      " 실제 게임이 아닙니다.")
@@ -135,7 +132,7 @@ def message_content(report, block_id, agreement_notes=None):
     blocks = [
         {"type": "section", "block_id": block_id, "text": {"type": "plain_text", "text": summary}},
         rich_link(approved["url"], "Figma 승인 썸네일 · " + approved["label"]),
-        {"type": "table", "rows": rows, "column_settings": [{"is_wrapped": True}] * 5},
+        {"type": "table", "rows": rows, "column_settings": [{"is_wrapped": True}] * len(rows[0])},
         {"type": "section", "text": {"type": "plain_text", "text": "\n".join(notes)[:block_limit]}},
     ]
     notices = summary_lines(report.get("notices"))
@@ -182,12 +179,13 @@ class SlackPublisher:
             if (get_value(db, "sequence") or 0) != sequence or get_value(db, "claim") != claim:
                 return True
             ts = get_value(db, "ts")
+            schedules = stored_schedules(report, get_value(db, "evidence"))
             if ts:
                 content = message_content(report, f"{claim['marker']}-{report['sequence']}",
-                                          get_value(db, "agreement_notes"))
+                                          schedules)
                 self.client.call("chat.update", {**content, "channel": self.channel, "ts": ts}, write=True)
             elif first_sender:
-                content = message_content(report, claim["marker"])
+                content = message_content(report, claim["marker"], schedules)
                 try:
                     result = self.client.call("chat.postMessage",
                                               {**content, "channel": self.channel, "unfurl_links": False,
@@ -205,6 +203,7 @@ class SlackPublisher:
                 if not ts:
                     raise SlackError("최초 게시 응답 미확인 · 기존 표를 찾는 중입니다.")
             if ts:
+                set_value(db, "agreement_schedules", schedules)
                 set_value(db, "ts", ts)
                 set_value(db, "sequence", report["sequence"])
         if rejected:

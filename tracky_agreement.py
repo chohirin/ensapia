@@ -2,10 +2,9 @@
 
 import re
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlsplit
 
-KST = timezone(timedelta(hours=9))
 SLOTS = {"shop-list": "목록", "shop-detail": "상세"}
 
 
@@ -161,12 +160,18 @@ def conclusion(records):
     return "일정 제안, 담당자 확인 필요" if records else ""
 
 
-def notes_for(report, statements, unavailable):
-    notes = []
+def schedules_for(report, statements, unavailable):
+    schedules = {}
     for row in report["rows"]:
-        status = conclusion([s for s in statements if s.slot == row["slot"]])
+        slot = row["slot"]
         if unavailable:
-            status = "합의 확인 불가"
-        if status:
-            notes.append(f"{row['label']} · {status}")
-    return notes
+            schedules[slot] = "합의 확인 불가"
+        else:
+            schedules[slot] = conclusion([s for s in statements if s.slot == slot]) or "일정 미확정"
+    return schedules
+
+
+def stored_schedules(report, evidence):
+    if evidence is None:
+        return schedules_for(report, [], ["미수집"])
+    return schedules_for(report, [Statement(**s) for s in evidence["records"]], evidence["unavailable"])
