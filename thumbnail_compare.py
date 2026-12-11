@@ -2,6 +2,7 @@
 
 from io import BytesIO
 from pathlib import Path
+import xml.etree.ElementTree as ET
 
 from PIL import Image, ImageOps
 from resvg_py import svg_to_bytes
@@ -11,10 +12,24 @@ mock_dir = Path(__file__).resolve().parent / "mock"
 thumbnail_size = 256
 
 
-def _render_pixels(path: str | Path) -> bytes:
+def render_view(path: str | Path, expanded=False) -> Image.Image:
     image_path = mock_dir / path
+    if image_path.suffix.lower() != ".svg":
+        with Image.open(image_path) as image:
+            return ImageOps.pad(image.convert("RGBA"), (thumbnail_size, thumbnail_size))
+    source = image_path.read_text(encoding="utf-8-sig")
+    if expanded:
+        root = ET.fromstring(source)
+        bounds = root.get("viewBox")
+        if bounds:
+            x, y, w, h = map(float, bounds.replace(",", " ").split())
+        else:
+            x = y = 0
+            w, h = (float(root.get(key, "").removesuffix("px")) for key in ("width", "height"))
+        root.set("viewBox", f"{x-w/2} {y-h/2} {2*w} {2*h}")
+        source = ET.tostring(root, encoding="unicode")
     png = svg_to_bytes(
-        svg_string=image_path.read_text(encoding="utf-8-sig"),
+        svg_string=source,
         resources_dir=str(image_path.parent),
         width=thumbnail_size,
         height=thumbnail_size,
@@ -25,7 +40,7 @@ def _render_pixels(path: str | Path) -> bytes:
         canvas = ImageOps.pad(
             image.convert("RGBA"), (thumbnail_size, thumbnail_size), color=(0, 0, 0, 0)
         )
-        return canvas.tobytes()
+        return canvas
 
 
 def compare_thumbnail(
@@ -42,7 +57,7 @@ def compare_thumbnail(
             ("현재 승인본", approved_path),
             ("실제 썸네일", observed_path),
         ):
-            pixels[label] = _render_pixels(path)
+            pixels[label] = render_view(path).tobytes()
     except FileNotFoundError:
         status, reason = "review", f"{label} 파일이 없어 픽셀을 비교할 수 없습니다."
     except (OSError, ValueError):
@@ -51,6 +66,11 @@ def compare_thumbnail(
         observed = pixels["실제 썸네일"]
         if observed == pixels["현재 승인본"]:
             status, reason = "match", "실제 썸네일의 픽셀이 현재 승인본과 일치합니다."
+            try:
+                if render_view(approved_path, True).tobytes() != render_view(observed_path, True).tobytes():
+                    status, reason = "review", "기본 보기에서는 현재 승인본과 같지만 영역을 넓힌 보기에서 차이가 있습니다."
+            except (ET.ParseError, OSError, ValueError):
+                status, reason = "review", "현재 승인본과 기본 보기는 같지만 넓힌 보기를 확인할 수 없습니다."
         elif observed == pixels["이전 승인본"]:
             status, reason = "mismatch", "실제 썸네일의 픽셀이 이전 승인본과만 일치합니다."
         else:

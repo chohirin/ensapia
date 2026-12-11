@@ -72,7 +72,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
                     page = render_watch(self.watch, publisher.status() if publisher else None)
                 else:
                     inspection = inspect_release()
-                    history = record_inspection(inspection, history_path)
+                    history = record_inspection(inspection, history_path, include_evidence=True)
                     page = render_review(inspection, history)
             except (KeyError, ValueError, OSError, sqlite3.Error) as error:
                 message = f"검수 데이터를 불러올 수 없습니다. {error}"
@@ -84,13 +84,14 @@ class ReviewHandler(BaseHTTPRequestHandler):
         if path == "/review.css":
             asset = root_dir / "review.css"
             content_type = "text/css; charset=utf-8"
-        elif path.startswith("/mock/") and path.endswith(".svg"):
+        elif path.startswith("/mock/") and Path(path).suffix.lower() in {".svg", ".png", ".jpg", ".jpeg"}:
             directory = self.watch.mock_dir if self.watch else mock_dir
             asset = (directory / path.removeprefix("/mock/")).resolve()
             if not asset.is_relative_to(directory):
                 self.send_error(404)
                 return
-            content_type = "image/svg+xml"
+            content_type = {".svg": "image/svg+xml", ".png": "image/png",
+                            ".jpg": "image/jpeg", ".jpeg": "image/jpeg"}[asset.suffix.lower()]
         else:
             self.send_error(404)
             return
