@@ -211,7 +211,7 @@ class SurfaceScanTests(unittest.TestCase):
 
     def test_approval_event_does_not_judge_surfaces(self):
         """승인 버전 등록 시점에는 노출면을 판정하지 않는지 본다."""
-        run = review_inspection.inspect_release("figma_approved_version_registered")
+        run = review_inspection.inspect_release(event_name="figma_approved_version_registered")
         for result in run.results:
             with self.subTest(slot=result["slot"]):
                 self.assertEqual(result["status"], trigger.held_status)
@@ -226,8 +226,8 @@ class SurfaceScanTests(unittest.TestCase):
         change = self.read_sample("change.json")
         change["published_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
         self.write_sample("change.json", change)
-        run = review_inspection.inspect_release("release_published")
-        self.assertTrue(run.window.inside)
+        run = review_inspection.inspect_release(event_name="release_published")
+        self.assertTrue(run.window["inside"])
         by_slot = {result["slot"]: result for result in run.results}
         self.assertEqual(by_slot["shop-list"]["status"], trigger.held_status)
         self.assertEqual(by_slot["shop-list"]["judged_status"], "mismatch")
@@ -241,8 +241,8 @@ class SurfaceScanTests(unittest.TestCase):
         change = self.read_sample("change.json")
         change["published_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
         self.write_sample("change.json", change)
-        run = review_inspection.inspect_release("manual_recheck")
-        self.assertTrue(run.window.inside)
+        run = review_inspection.inspect_release(event_name="manual_recheck")
+        self.assertTrue(run.window["inside"])
         by_slot = {result["slot"]: result for result in run.results}
         self.assertEqual(by_slot["shop-list"]["status"], "mismatch")
         self.assertNotIn("judged_status", by_slot["shop-list"])
@@ -252,8 +252,8 @@ class SurfaceScanTests(unittest.TestCase):
         change = self.read_sample("change.json")
         change.pop("published_at", None)
         self.write_sample("change.json", change)
-        run = review_inspection.inspect_release("release_published")
-        self.assertFalse(run.window.known)
+        run = review_inspection.inspect_release(event_name="release_published")
+        self.assertFalse(run.window["known"])
         by_slot = {result["slot"]: result for result in run.results}
         self.assertEqual(by_slot["shop-list"]["status"], "mismatch")
         self.assertIn("알 수 없어", by_slot["shop-list"]["cache_note"])

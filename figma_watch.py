@@ -1,0 +1,224 @@
+"""승인 대기, 승인 기준, 위치별 검사와 Slack 인계 데이터를 로컬에 보존한다."""
+
+import hashlib
+import json
+import sqlite3
+from contextlib import contextmanager
+from dataclasses import asdict
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from urllib.parse import quote, urlencode
+
+from figma_client import FigmaError, TargetError
+from review_inspection import Inspection, inspect_release
+from review_ui import status_labels
+
+
+@contextmanager
+def connection(path, write=False):
+    db = sqlite3.connect(path, timeout=15)
+    db.row_factory = sqlite3.Row
+    try:
+        if write:
+            db.execute("BEGIN IMMEDIATE")
+        yield db
+        db.commit()
+    finally:
+        db.close()
+
+
+def get_value(db, key):
+    row = db.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def set_value(db, key, value):
+    db.execute("INSERT OR REPLACE INTO state VALUES (?, ?)", (key, json.dumps(value)))
+
+
+class ApprovalWatch:
+    def __init__(self, client, file_key, change, state_dir, mock_dir, *,
+                 prefix, card_name, layer_name, approver_id=None, channel_id=None):
+        self.client = client
+        self.file_key = file_key
+        self.change = change
+        self.prefix = prefix
+        self.card_name = card_name
+        self.layer_name = layer_name
+        self.approver_id = approver_id
+        self.channel_id = channel_id
+        self.mock_dir = mock_dir.resolve()
+        identity = [file_key, change["release_id"], change["item"]["id"], prefix,
+                    card_name, layer_name, approver_id, str(mock_dir.resolve())]
+        key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+        state_dir.mkdir(parents=True, exist_ok=True)
+        self.database = state_dir / (key + ".sqlite3")
+        with connection(self.database) as db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS pages (id TEXT PRIMARY KEY, name TEXT, status TEXT);
+                CREATE TABLE IF NOT EXISTS approvals (id TEXT PRIMARY KEY, snapshot TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, version TEXT NOT NULL,
+                    inspection TEXT NOT NULL, handoff TEXT NOT NULL
+                );
+            """)
+
+    def save_asset(self, content):
+        directory = self.mock_dir / "approved-cache"
+        directory.mkdir(exist_ok=True)
+        path = directory / (hashlib.sha256(content).hexdigest() + ".svg")
+        if not path.exists():
+            with NamedTemporaryFile(dir=directory, delete=False) as temp:
+                temp.write(content)
+            Path(temp.name).replace(path)
+        return str(path.relative_to(self.mock_dir))
+
+    def snapshot(self, version):
+        page_name = version["label"][len(self.prefix):].strip()
+        snapshot = {k: version[k] for k in ("id", "created_at", "label", "user")}
+        snapshot.update(page=page_name, description=version.get("description") or "")
+        query = {"version-id": version["id"]}
+        try:
+            page_id, node_id, content = self.client.thumbnail(
+                version["id"], page_name, self.card_name, self.layer_name)
+            snapshot.update(page_id=page_id, node_id=node_id, path=self.save_asset(content))
+            query["node-id"] = node_id
+        except TargetError as error:
+            snapshot.update(path="approved-cache/unavailable.svg", input_error=str(error))
+        snapshot["url"] = ("https://www.figma.com/design/" + quote(self.file_key, safe="")
+                           + "/?" + urlencode(query))
+        return snapshot
+
+    def discover(self, revision, baseline):
+        pages = self.client.pages()
+        with connection(self.database, write=True) as db:
+            for page_id, name in pages.items():
+                db.execute("""
+                    INSERT INTO pages VALUES (?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET name=excluded.name
+                """, (page_id, name, "기존 페이지" if baseline else "승인 대기"))
+            for row in db.execute("SELECT id FROM pages").fetchall():
+                if row["id"] not in pages:
+                    db.execute("DELETE FROM pages WHERE id=?", (row["id"],))
+            set_value(db, "revision", revision)
+
+    def poll(self):
+        with connection(self.database) as db:
+            baseline = not get_value(db, "initialized")
+            baseline_versions = get_value(db, "baseline_versions") if baseline else None
+            cursor = get_value(db, "cursor")
+            old_revision = get_value(db, "revision")
+        if baseline and baseline_versions is None:
+            baseline_versions = self.client.approvals(self.prefix, self.approver_id, baseline=True)
+            # 첫 승인본의 다운로드가 실패해도 재시도 중 생긴 승인을 건너뛰지 않는다.
+            with connection(self.database, write=True) as db:
+                if get_value(db, "baseline_versions") is not None:
+                    return
+                set_value(db, "baseline_versions", baseline_versions)
+            if baseline_versions:
+                print(f"Figma 승인 이력 확인 · {baseline_versions[0]['label']}", flush=True)
+        revision = self.client.revision()
+        if revision != old_revision:
+            self.discover(revision, old_revision is None)
+        # 페이지 발견은 승인 목록 요청이나 승인 이미지 다운로드를 기다리지 않는다.
+        versions = baseline_versions if baseline else self.client.approvals(
+            self.prefix, self.approver_id, cursor)
+        for version in versions:
+            snapshot = self.snapshot(version)
+            with connection(self.database, write=True) as db:
+                current = get_value(db, "cursor")
+                if current != cursor:
+                    return  # 다른 감시기가 먼저 처리했다. 다음 조회에서 이어간다.
+                inserted = db.execute("INSERT OR IGNORE INTO approvals VALUES (?, ?)",
+                                      (snapshot["id"], json.dumps(snapshot)))
+                if not inserted.rowcount:
+                    continue
+                if not baseline:
+                    self.record(db, current, snapshot)
+                if snapshot.get("page_id"):
+                    db.execute("""
+                        INSERT INTO pages VALUES (?, ?, '승인됨')
+                        ON CONFLICT(id) DO UPDATE SET status=excluded.status
+                    """, (snapshot["page_id"], snapshot["page"]))
+                elif snapshot.get("input_error"):
+                    db.execute("UPDATE pages SET status=? WHERE name=?",
+                               ("확인 필요", snapshot["page"]))
+                set_value(db, "previous", current)
+                set_value(db, "cursor", snapshot)
+                set_value(db, "initialized", True)
+                cursor = snapshot
+        with connection(self.database, write=True) as db:
+            set_value(db, "initialized", True)
+            set_value(db, "error", None)
+
+    def record(self, db, previous, approved):
+        change = dict(self.change)
+        change.update(
+            triggered_by="figma_approved_version_registered",
+            approved_at=approved["created_at"],
+            previous_path=previous["path"] if previous else "approved-cache/unavailable.svg",
+            approved_path=approved["path"],
+            change_summary=approved["description"] or approved["label"],
+            evidence={"figma_url": approved["url"], "figma_version_label": approved["label"]},
+        )
+        inspection = inspect_release(change, self.mock_dir)
+        totals = {status: 0 for status in status_labels}
+        rows = []
+        for result in inspection.results:
+            surface = inspection.surfaces[result["slot"]]
+            totals[result["status"]] += 1
+            rows.append({**result, **{k: surface[k] for k in ("label", "owner", "evidence_url")}})
+        has_message = db.execute("SELECT 1 FROM reports LIMIT 1").fetchone()
+        handoff = dict(action="update" if has_message else "publish",
+                       release_id=change["release_id"], item=change["item"],
+                       file_key=self.file_key, channel_id=self.channel_id,
+                       checked_at=inspection.checked_at, previous=previous, approved=approved,
+                       change_summary=change["change_summary"], total=len(rows), counts=totals,
+                       rows=rows, observation_source="local_mock", agreement_status="미수집")
+        db.execute("INSERT INTO reports(version, inspection, handoff) VALUES (?, ?, ?)",
+                   (approved["id"], json.dumps(asdict(inspection)), json.dumps(handoff)))
+
+    def recheck(self):
+        with connection(self.database, write=True) as db:
+            if db.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
+                self.record(db, get_value(db, "previous"), get_value(db, "cursor"))
+
+    def baseline_matches(self, approved):
+        """첫 승인 기준과 관측 복사본을 대조한다. 검사 및 게시 이력은 만들지 않는다."""
+        change = dict(self.change, previous_path=approved["path"], approved_path=approved["path"])
+        results = inspect_release(change, self.mock_dir).results
+        # 이전본과 승인본이 같은 파일이라 영역 분석은 바뀐 칸을 찾지 못한다. 전체 픽셀 비교만 쓴다.
+        return sum(row["pixel_status"] == "match" for row in results), len(results)
+
+    def results_after(self, after):
+        with connection(self.database) as db:
+            rows = db.execute("SELECT id, handoff FROM reports WHERE id>? ORDER BY id LIMIT 100",
+                              (after,))
+            return [dict(json.loads(row["handoff"]), sequence=row["id"]) for row in rows]
+
+    def view(self):
+        with connection(self.database) as db:
+            db.execute("BEGIN")
+            pages = [dict(row) for row in db.execute("SELECT * FROM pages ORDER BY name, id")]
+            cursor = get_value(db, "cursor")
+            error = get_value(db, "error")
+            if cursor and cursor.get("input_error"):
+                error = error or cursor["input_error"]
+            saved = db.execute("SELECT inspection FROM reports ORDER BY id DESC LIMIT 50").fetchall()
+        inspections = [Inspection(**json.loads(row[0])) for row in saved]
+        history = [(run.checked_at, run.results) for run in inspections]
+        return pages, cursor, error, inspections[0] if inspections else None, history
+
+    def run(self, stop, interval):
+        while not stop.is_set():
+            delay = interval
+            try:
+                self.poll()
+            except (FigmaError, OSError, ValueError, KeyError, sqlite3.Error) as error:
+                message = f"확인 필요 · {error}"
+                print(message, flush=True)
+                with connection(self.database, write=True) as db:
+                    set_value(db, "error", message)
+                delay = max(interval, getattr(error, "retry_after", 0))
+            stop.wait(delay)

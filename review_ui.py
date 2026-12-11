@@ -89,7 +89,11 @@ def render_history(history, surfaces):
         cells = []
         by_slot = {result["slot"]: result for result in results}
         for slot in surfaces:
-            result = by_slot[slot]
+            result = by_slot.get(slot)
+            if result is None:
+                # 위치를 늘리기 전에 남긴 이력이다. 빈칸으로 두면 검사한 것처럼 보인다.
+                cells.append("<td><strong>검사 안 함</strong></td>")
+                continue
             status = status_labels[result["status"]]
             cells.append(f"<td><strong>{status}</strong><br>{escape(result['reason'])}</td>")
         local_time = datetime.fromisoformat(checked_at).strftime("%Y-%m-%d %H:%M:%S.%f")
@@ -108,7 +112,31 @@ def render_history(history, surfaces):
       </details>"""
 
 
-def render_review(inspection, history):
+def render_watch(watch, delivery=None):
+    pages, approved, error, inspection, history = watch.view()
+    entries = "".join(f"<li>{escape(p['name'])} · {escape(p['status'])}</li>" for p in pages)
+    version = ('<a href="' + escape(approved["url"]) + '">' + escape(approved["label"]) + '</a>'
+               if approved else "기준 버전을 기다리는 중")
+    problem = f'<p role="alert">{escape(error)}</p>' if error else ""
+    panel = (f'<section aria-label="Figma 감시"><h2>Figma 감시</h2>'
+             f'<p>최근 승인 {version}</p>{problem}<ul>{entries}</ul></section>')
+    if approved and not inspection and not approved.get("input_error"):
+        matched, total = watch.baseline_matches(approved)
+        panel += f'<p>시작 기준 · 최근 승인본과 관측 이미지 일치 {matched}/{total}</p>'
+    if delivery:
+        state = delivery["error"] or ("게시 준비됨" if delivery["ready"] else "봇 접근 확인 중")
+        link = (f' · <a href="{escape(delivery["permalink"])}">Slack 결과표</a>'
+                if delivery["permalink"] else "")
+        panel += f'<p>Slack {escape(delivery["channel"])} · {escape(state)}{link}</p>'
+    if inspection:
+        return render_review(inspection, history, panel)
+    return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
+      <meta http-equiv="refresh" content="15"><title>Figma 승인 대기</title>
+      <link rel="stylesheet" href="/review.css"></head>
+      <body><main class="bar-inner">{panel}</main></body></html>"""
+
+
+def render_review(inspection, history, watch_panel=""):
     change, catalog = inspection.change, inspection.catalog
     results, checked_at = inspection.results, inspection.checked_at
     cards = "".join(
@@ -125,6 +153,7 @@ def render_review(inspection, history):
 <html lang="ko">
 <head>
   <meta charset="utf-8">
+  {'<meta http-equiv="refresh" content="15">' if watch_panel else ''}
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{name} · 썸네일 검수</title>
   <link rel="stylesheet" href="/review.css">
@@ -135,11 +164,12 @@ def render_review(inspection, history):
     <small>배포 <code>{escape(change['release_id'])}</code></small>
   </div></header>
   <main>
+    {watch_panel}
     <header class="overview">
       <div><h1>{name}</h1><p>{escape(change['change_summary'])}</p></div>
       <div class="actions">
         <div class="progress"><span>{progress_label}</span><strong>{matched} / {total}</strong></div>
-        <form method="get" action="/review"><button type="submit">재검사</button></form>
+        <form method="{'post' if watch_panel else 'get'}" action="/review"><button type="submit">재검사</button></form>
       </div>
     </header>
     <section class="surfaces" aria-label="위치별 검수 결과">{cards}</section>
