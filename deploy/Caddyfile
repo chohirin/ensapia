@@ -9,6 +9,10 @@
 		X-Frame-Options DENY
 	}
 	@service path /mock/* /unity/export /healthz
-	reverse_proxy @service 127.0.0.1:8080
-	respond 404
+	handle @service {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle {
+		respond 404
+	}
 }
