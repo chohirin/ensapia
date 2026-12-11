@@ -18,7 +18,7 @@
       "label": "가려진 속단 레이어 변경",
       "change": { "kind": "swap_asset", "item_id": "mint-dress", "value": "items/cases/mint-dress-lining.svg" },
       "expect": { "asset_changed": true, "tint_changed": false, "composite_changed": false, "missing_tint": false },
-      "note": "속단이 겉감 뒤에 완전히 가려진다. 상점 썸네일에서는 보이지 않지만 치마가 날리면 드러난다. 합성 결과만 비교하면 절대 잡히지 않는다."
+      "note": "속단이 겉감 뒤에 완전히 가려진다. 실제 게임에서 아바타는 움직이지 않으므로 어느 화면에서도 드러나지 않는다. 합성 결과만 비교하면 절대 잡히지 않고 레이어 이름으로만 잡힌다."
     },
     "shape_change": {
       "label": "치마 모양 변경",
