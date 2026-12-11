@@ -11,7 +11,12 @@ mock_dir = Path(__file__).resolve().parent / "mock"
 thumbnail_size = 256
 
 
-def _render_pixels(path: str | Path) -> bytes:
+def render_image(path: str | Path) -> Image.Image:
+    """mock 폴더 기준 경로의 SVG를 고정 크기 RGBA 이미지로 렌더링한다.
+
+    판정과 영역 분석이 같은 그림을 보아야 하므로 렌더링은 이 함수 하나만 쓴다.
+    두 벌로 두면 렌더 설정이 갈리는 순간 두 쪽의 판정이 서로 달라진다.
+    """
     image_path = mock_dir / path
     png = svg_to_bytes(
         svg_string=image_path.read_text(encoding="utf-8-sig"),
@@ -22,10 +27,13 @@ def _render_pixels(path: str | Path) -> bytes:
     )
     with Image.open(BytesIO(png)) as image:
         # resvg는 종횡비를 유지하므로 남는 영역을 투명하게 채운다.
-        canvas = ImageOps.pad(
+        return ImageOps.pad(
             image.convert("RGBA"), (thumbnail_size, thumbnail_size), color=(0, 0, 0, 0)
         )
-        return canvas.tobytes()
+
+
+def _render_pixels(path: str | Path) -> bytes:
+    return render_image(path).tobytes()
 
 
 def compare_thumbnail(
