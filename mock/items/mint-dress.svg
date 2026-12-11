@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="민트 원피스. 배경은 투명하고 레이어는 뒤에서 앞 순서다">
+  <!-- 아이템은 투명 배경이다. data-tint가 있는 레이어는 색을 자산에 박지 않고
+       items.json의 색 파라미터로 입힌다. 실제 게임이 셰이더로 색을 넣는 방식을 흉내낸 것이다.
+       data-tint 없는 레이어는 고정색이며 색 파라미터와 무관하다. -->
+  <g id="skirt-shade" data-role="그림자" data-tint="shade">
+    <path d="M106 150 L150 150 L170 206 L86 206 Z" fill="#9AA0A6"/>
+  </g>
+  <g id="skirt-body" data-role="본체 색변경" data-tint="base">
+    <path d="M108 148 L148 148 L166 202 L90 202 Z" fill="#9AA0A6"/>
+  </g>
+  <g id="bodice" data-role="상의 색변경" data-tint="base">
+    <path d="M110 122 L146 122 L150 152 L106 152 Z" fill="#9AA0A6"/>
+  </g>
+  <g id="lace" data-role="레이스 고정색">
+    <path d="M90 202 q7 9 14 0 q7 9 14 0 q7 9 14 0 q7 9 14 0 q7 9 14 0 l0 6 l-76 0 Z" fill="#FFFFFF"/>
+  </g>
+  <g id="dress-highlight" data-role="하이라이트 고정색">
+    <path d="M118 126 L124 126 L118 198 L110 198 Z" fill="#FFFFFF" opacity="0.38"/>
+  </g>
+</svg>

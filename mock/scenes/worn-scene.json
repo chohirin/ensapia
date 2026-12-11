@@ -1,0 +1,38 @@
+{
+  "note": "게임 안에서 읽은 장면 기록의 본보기다. 아직 검수용 빌드가 없어 손으로 만들었고, AltTester 가 돌려주는 모양을 그대로 따랐다. 빌드가 생기면 같은 자리에 실제로 읽은 기록이 들어가고 판정하는 코드는 바뀌지 않는다. 출처가 기록인지 게임인지는 source 에 남아 보고에 함께 나간다.",
+  "taken_at": "2026-12-11T14:20:00+09:00",
+  "screens": {
+    "뽑기": {
+      "source": "손으로 만든 본보기",
+      "layers": [
+        { "name": "hair-back", "sprite": "avatar_hair_back_01", "bone": "HEAD", "order": 0, "enabled": true, "tint": "#7B569A" },
+        { "name": "legs", "sprite": "avatar_legs_01", "bone": "LEG", "order": 1, "enabled": true, "tint": null },
+        { "name": "torso", "sprite": "avatar_torso_01", "bone": "B", "order": 2, "enabled": true, "tint": null },
+        { "name": "arms", "sprite": "avatar_arms_01", "bone": "ARM", "order": 3, "enabled": true, "tint": null },
+        { "name": "head", "sprite": "avatar_head_01", "bone": "HEAD", "order": 4, "enabled": true, "tint": null },
+        { "name": "eye-iris", "sprite": "avatar_eye_iris_01", "bone": "HEAD", "order": 5, "enabled": true, "tint": "#4A6FA5" },
+        { "name": "shoe-body", "sprite": "lavender_shoes_body_v2", "bone": "LEG", "order": 10, "enabled": true, "tint": "#B9A3E3" },
+        { "name": "shoe-strap", "sprite": "lavender_shoes_strap_v2", "bone": "LEG", "order": 11, "enabled": true, "tint": null },
+        { "name": "skirt-shade", "sprite": "mint_dress_skirt_shade_v2", "bone": "B", "order": 20, "enabled": true, "tint": "#3E9E86" },
+        { "name": "skirt-lining", "sprite": "mint_dress_skirt_lining_v1", "bone": "B", "order": 21, "enabled": true, "tint": "#3E9E86" },
+        { "name": "skirt-body", "sprite": "mint_dress_skirt_body_v2", "bone": "B", "order": 22, "enabled": true, "tint": "#7FE3C8" },
+        { "name": "bodice", "sprite": "mint_dress_bodice_v2", "bone": "B", "order": 23, "enabled": true, "tint": "#7FE3C8" },
+        { "name": "lace", "sprite": "mint_dress_lace_v2", "bone": "B", "order": 24, "enabled": true, "tint": null },
+        { "name": "ribbon-body", "sprite": "strawberry_ribbon_body_v2", "bone": "HEAD", "order": 30, "enabled": true, "tint": "#FF8FA3" },
+        { "name": "ribbon-shade", "sprite": "strawberry_ribbon_shade_v2", "bone": "HEAD", "order": 31, "enabled": true, "tint": "#E0677E" },
+        { "name": "hair-front", "sprite": "avatar_hair_front_01", "bone": "HEAD", "order": 40, "enabled": true, "tint": "#7B569A" },
+        { "name": "effect-sparkle", "sprite": "gacha_sparkle_01", "bone": "ROOT", "order": 99, "enabled": false, "tint": null }
+      ]
+    },
+    "상점상세": {
+      "source": "손으로 만든 본보기",
+      "layers": [
+        { "name": "skirt-shade", "sprite": "mint_dress_skirt_shade_v2", "bone": "B", "order": 20, "enabled": true, "tint": "#3E9E86" },
+        { "name": "skirt-lining", "sprite": "mint_dress_skirt_lining_v2", "bone": "B", "order": 21, "enabled": true, "tint": "#3E9E86" },
+        { "name": "skirt-body", "sprite": "mint_dress_skirt_body_v2", "bone": "B", "order": 22, "enabled": true, "tint": "#7FE3C8" },
+        { "name": "bodice", "sprite": "mint_dress_bodice_v2", "bone": "B", "order": 23, "enabled": true, "tint": "#7FE3C8" },
+        { "name": "lace", "sprite": "mint_dress_lace_v2", "bone": "B", "order": 24, "enabled": true, "tint": null }
+      ]
+    }
+  }
+}

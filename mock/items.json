@@ -1,0 +1,34 @@
+{
+  "_comment": "착용 상태다. 아이템 자산에는 최종 색이 들어 있지 않다. data-tint가 붙은 레이어의 색은 여기 적힌 파라미터로 입힌다. 실제 게임이 셰이더에 색을 넘겨 입히는 방식을 흉내낸 것이다. order는 그리는 순서이며 숫자가 큰 쪽이 앞이다.",
+  "release_id": "2026-12-10-moonlight-hat",
+  "avatar": {
+    "asset": "avatar/base.svg",
+    "tint": { "hair": "#7B569A", "hair-shade": "#5B3C72", "iris": "#4A6FA5" }
+  },
+  "worn": [
+    {
+      "item_id": "lavender-shoes",
+      "name": "라벤더 구두",
+      "asset": "items/lavender-shoes.svg",
+      "attach_bone": "LEG",
+      "order": 10,
+      "tint": { "base": "#B9A3E3" }
+    },
+    {
+      "item_id": "mint-dress",
+      "name": "민트 원피스",
+      "asset": "items/mint-dress.svg",
+      "attach_bone": "B",
+      "order": 20,
+      "tint": { "base": "#7FE3C8", "shade": "#3E9E86" }
+    },
+    {
+      "item_id": "strawberry-ribbon",
+      "name": "딸기 리본",
+      "asset": "items/strawberry-ribbon.svg",
+      "attach_bone": "HEAD",
+      "order": 30,
+      "tint": { "base": "#FF8FA3", "shade": "#E0677E" }
+    }
+  ]
+}

@@ -3,6 +3,8 @@
 import hashlib
 import json
 import sqlite3
+import threading
+import time
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
@@ -11,6 +13,11 @@ from urllib.parse import quote, urlencode
 
 from figma_client import FigmaError, TargetError
 from review_inspection import Inspection, inspect_release
+from review_ui import status_labels
+
+
+# Figma는 파일 내용 조회를 달마다 제한하고 며칠 뒤에 오라고도 한다. 그동안 승인 이력은 계속 본다.
+longest_pause = 600
 
 
 @contextmanager
@@ -47,6 +54,15 @@ class ApprovalWatch:
         self.approver_id = approver_id
         self.channel_id = channel_id
         self.mock_dir = mock_dir.resolve()
+        self.kept_dir = state_dir / "approved-versions"
+        self.list_pages = True  # 끄면 승인 대기 페이지 표시를 포기하고 파일 내용 조회를 아낀다
+        self._pages_after = 0  # 이 시각 전에는 페이지 목록을 다시 묻지 않는다
+        self.push_ready = False  # 웹훅으로 신호를 한 번이라도 받았는지
+        self.poll_note = "Figma를 주기적으로 확인합니다."
+        self._wake = threading.Event()
+        self._awaited = None
+        self.unity_watch = None  # Unity 내보내기 감시. 켜면 관측 그림이 Unity에서 온다.
+        self.notice_watch = None  # 실제 공지 감시. 켜지 않으면 인계에 싣지 않는다.
         identity = [file_key, change["release_id"], change["item"]["id"], prefix,
                     card_name, layer_name, approver_id, str(mock_dir.resolve())]
         key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
@@ -70,8 +86,39 @@ class ApprovalWatch:
         if not path.exists():
             with NamedTemporaryFile(dir=directory, delete=False) as temp:
                 temp.write(content)
-            Path(temp.name).replace(path)
+            try:
+                # 이름이 내용 해시라 먼저 온 쪽과 내용이 같다. Windows에서 덮어쓰면 읽던 쪽이 실패한다.
+                Path(temp.name).rename(path)
+            except FileExistsError:
+                Path(temp.name).unlink()
         return str(path.relative_to(self.mock_dir))
+
+    def kept_path(self, version):
+        """승인 버전은 한 번 정해지면 바뀌지 않는다. 받은 그림을 파일, 이름, 시각으로 묶어 남긴다."""
+        key = json.dumps([self.file_key, version["label"], version["created_at"],
+                          self.card_name, self.layer_name], ensure_ascii=False)
+        return self.kept_dir / (hashlib.sha256(key.encode()).hexdigest() + ".json")
+
+    def thumbnail(self, version, page_name):
+        kept = self.kept_path(version)
+        if kept.exists():
+            saved = json.loads(kept.read_text(encoding="utf-8"))
+            print(f"받아 둔 승인본 사용 · {version['label']}", flush=True)
+            return saved["page_id"], saved["node_id"], saved["svg"].encode()
+        page_id, node_id, content = self.client.thumbnail(
+            version["id"], page_name, self.card_name, self.layer_name)
+        self.keep(version, page_id, node_id, content)
+        return page_id, node_id, content
+
+    def keep(self, version, page_id, node_id, content):
+        self.kept_dir.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile("w", encoding="utf-8", newline="", dir=self.kept_dir, delete=False) as temp:
+            json.dump(dict(label=version["label"], created_at=version["created_at"], page_id=page_id,
+                           node_id=node_id, svg=content.decode("utf-8")), temp, ensure_ascii=False)
+        try:
+            Path(temp.name).rename(self.kept_path(version))
+        except FileExistsError:
+            Path(temp.name).unlink()
 
     def snapshot(self, version):
         page_name = version["label"][len(self.prefix):].strip()
@@ -79,8 +126,7 @@ class ApprovalWatch:
         snapshot.update(page=page_name, description=version.get("description") or "")
         query = {"version-id": version["id"]}
         try:
-            page_id, node_id, content = self.client.thumbnail(
-                version["id"], page_name, self.card_name, self.layer_name)
+            page_id, node_id, content = self.thumbnail(version, page_name)
             snapshot.update(page_id=page_id, node_id=node_id, path=self.save_asset(content))
             query["node-id"] = node_id
         except TargetError as error:
@@ -90,7 +136,17 @@ class ApprovalWatch:
         return snapshot
 
     def discover(self, revision, baseline):
-        pages = self.client.pages()
+        if time.monotonic() < self._pages_after:
+            return
+        try:
+            pages = self.client.pages()
+        except FigmaError as error:
+            if not error.retry_after:
+                raise
+            # 페이지 목록은 승인 대기 표시에만 쓴다. 조회 한도에 걸려도 승인본 검사는 이어간다.
+            self._pages_after = time.monotonic() + error.retry_after
+            print(f"페이지 목록은 나중에 확인합니다 · {error}", flush=True)
+            return
         with connection(self.database, write=True) as db:
             for page_id, name in pages.items():
                 db.execute("""
@@ -117,9 +173,10 @@ class ApprovalWatch:
                 set_value(db, "baseline_versions", baseline_versions)
             if baseline_versions:
                 print(f"Figma 승인 이력 확인 · {baseline_versions[0]['label']}", flush=True)
-        revision = self.client.revision()
-        if revision != old_revision:
-            self.discover(revision, old_revision is None)
+        if self.list_pages:
+            revision = self.client.revision()
+            if revision != old_revision:
+                self.discover(revision, old_revision is None)
         # 페이지 발견은 승인 목록 요청이나 승인 이미지 다운로드를 기다리지 않는다.
         versions = baseline_versions if baseline else self.client.approvals(
             self.prefix, self.approver_id, cursor)
@@ -162,7 +219,7 @@ class ApprovalWatch:
             evidence={"figma_url": approved["url"], "figma_version_label": approved["label"]},
         )
         inspection = inspect_release(change, self.mock_dir)
-        totals = {status: 0 for status in ("match", "mismatch", "review")}
+        totals = {status: 0 for status in status_labels}
         rows = []
         for result in inspection.results:
             surface = inspection.surfaces[result["slot"]]
@@ -174,7 +231,9 @@ class ApprovalWatch:
                        file_key=self.file_key, channel_id=self.channel_id,
                        checked_at=inspection.checked_at, previous=previous, approved=approved,
                        change_summary=change["change_summary"], total=len(rows), counts=totals,
-                       rows=rows, observation_source="local_mock", agreement_status="미수집")
+                       rows=rows, observation_source="unity_project" if self.unity_watch else "local_mock",
+                       unity=self.unity_watch.latest() if self.unity_watch else None, agreement_status="미수집",
+                       notices=self.notice_watch.latest() if self.notice_watch else None)
         db.execute("INSERT INTO reports(version, inspection, handoff) VALUES (?, ?, ?)",
                    (approved["id"], json.dumps(asdict(inspection)), json.dumps(handoff)))
 
@@ -183,11 +242,40 @@ class ApprovalWatch:
             if db.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
                 self.record(db, get_value(db, "previous"), get_value(db, "cursor"))
 
+    def observation_changed(self):
+        """관측 그림이 달라졌을 때 검사한다. 승인 기준을 아직 못 읽었으면 거짓을 돌려준다.
+
+        감시를 켠 뒤 새 승인이 없으면 이전 승인본을 모른다. 구버전이 남았는지 말하려면
+        필요하므로 승인 이력에서 바로 앞의 것을 찾아 둔다.
+        """
+        with connection(self.database) as db:
+            ready = get_value(db, "initialized")
+            cursor, previous = get_value(db, "cursor"), get_value(db, "previous")
+            reported = db.execute("SELECT 1 FROM reports LIMIT 1").fetchone()
+        if not ready or not cursor:
+            return False
+        if reported:
+            self.recheck()
+            return True
+        if previous is None:
+            versions = self.client.approvals(self.prefix, self.approver_id)
+            ids = [version["id"] for version in versions]
+            place = ids.index(cursor["id"]) if cursor["id"] in ids else 0
+            if place:
+                previous = self.snapshot(versions[place - 1])
+        with connection(self.database, write=True) as db:
+            if get_value(db, "cursor") != cursor:
+                return False  # 그사이 새 승인이 들어왔다. 다음 확인에서 새 기준으로 검사한다.
+            set_value(db, "previous", previous)
+            self.record(db, previous, cursor)
+        return True
+
     def baseline_matches(self, approved):
         """첫 승인 기준과 관측 복사본을 대조한다. 검사 및 게시 이력은 만들지 않는다."""
         change = dict(self.change, previous_path=approved["path"], approved_path=approved["path"])
         results = inspect_release(change, self.mock_dir).results
-        return sum(row["status"] == "match" for row in results), len(results)
+        # 이전본과 승인본이 같은 파일이라 영역 분석은 바뀐 칸을 찾지 못한다. 전체 픽셀 비교만 쓴다.
+        return sum(row["pixel_status"] == "match" for row in results), len(results)
 
     def results_after(self, after):
         with connection(self.database) as db:
@@ -208,15 +296,43 @@ class ApprovalWatch:
         history = [(run.checked_at, run.results) for run in inspections]
         return pages, cursor, error, inspections[0] if inspections else None, history
 
+    def notify(self, version_id):
+        """새 승인 알림을 받았다. 다음 조회를 기다리지 않고 바로 확인하게 한다."""
+        self._awaited = version_id
+        self._wake.set()
+
+    def _catch_up(self, stop):
+        """알림이 버전 목록보다 먼저 올 수 있다. 그 버전이 보일 때까지 잠깐 다시 확인한다."""
+        awaited, self._awaited = self._awaited, None
+        for _ in range(3):
+            if not awaited:
+                return
+            with connection(self.database) as db:
+                if db.execute("SELECT 1 FROM approvals WHERE id=?", (awaited,)).fetchone():
+                    return
+            if stop.wait(5):
+                return
+            self.poll()
+
+    def _pause(self, stop, interval):
+        """다음 조회까지 쉰다. 웹훅이 살아 있으면 놓친 알림에 대비한 확인만 드물게 한다."""
+        waited = 0
+        while not stop.is_set() and waited < (max(interval, 600) if self.push_ready else interval):
+            if self._wake.wait(1):
+                return
+            waited += 1
+
     def run(self, stop, interval):
         while not stop.is_set():
-            delay = interval
+            self._wake.clear()
             try:
                 self.poll()
+                self._catch_up(stop)
             except (FigmaError, OSError, ValueError, KeyError, sqlite3.Error) as error:
                 message = f"확인 필요 · {error}"
                 print(message, flush=True)
                 with connection(self.database, write=True) as db:
                     set_value(db, "error", message)
-                delay = max(interval, getattr(error, "retry_after", 0))
-            stop.wait(delay)
+                stop.wait(max(interval, min(getattr(error, "retry_after", 0), longest_pause)))
+            else:
+                self._pause(stop, interval)

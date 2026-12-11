@@ -72,8 +72,9 @@ class SlackDeliveryTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         base = Path(temp.name)
         samples = shutil.copytree(mock_dir, base / "samples")
-        for slot in ("shop-list", "shop-detail"):
-            shutil.copyfile(samples / "hat-v2.svg", samples / "observed" / (slot + ".svg"))
+        self.surfaces = json.loads((samples / "surfaces.json").read_text(encoding="utf-8"))["surfaces"]
+        for surface in self.surfaces:
+            shutil.copyfile(samples / "hat-v2.svg", samples / surface["observed_path"])
         self.figma = FigmaTransport()
         client = FigmaClient("file", "test")
         client.read = self.figma.read
@@ -100,7 +101,8 @@ class SlackDeliveryTest(unittest.TestCase):
         self.watch.poll()
         self.publisher.poll()
         self.assertIn("v3 · 승인 대기", render_watch(self.watch))
-        self.assertIn("관측 이미지 일치 2/2", render_watch(self.watch))
+        total = len(self.surfaces)
+        self.assertIn(f"관측 이미지 일치 {total}/{total}", render_watch(self.watch))
         self.assertNotIn("chat.postMessage", self.slack.calls)
         self.approve()
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -108,20 +110,20 @@ class SlackDeliveryTest(unittest.TestCase):
         self.assertEqual(self.slack.calls.count("chat.postMessage"), 1)
         rows = next(b["rows"] for b in self.slack.message["blocks"] if b["type"] == "table")
         self.assertEqual([(r[0]["text"], r[2]["text"]) for r in rows[1:]],
-                         [("상점 목록", "미반영"), ("상점 상세", "미반영")])
-        self.assertIn("반영 완료 0/2", self.slack.message["text"])
+                         [(surface["label"], "미반영") for surface in self.surfaces])
+        self.assertIn(f"반영 완료 0/{total}", self.slack.message["text"])
         self.assertIn("version-id=3", self.slack.message["text"])
         self.watch.poll()
         self.restart().poll()
         self.assertEqual(self.slack.calls.count("chat.update"), 0)
-        for slot in ("shop-list", "shop-detail"):
+        for surface in self.surfaces:
             shutil.copyfile(self.watch.mock_dir / "cases/unrelated.svg",
-                            self.watch.mock_dir / "observed" / (slot + ".svg"))
+                            self.watch.mock_dir / surface["observed_path"])
         self.watch.recheck()
         self.publisher.poll()
         self.assertEqual(self.slack.calls.count("chat.postMessage"), 1)
         self.assertEqual(self.slack.calls.count("chat.update"), 1)
-        self.assertIn("반영 완료 2/2", self.slack.message["text"])
+        self.assertIn(f"반영 완료 {total}/{total}", self.slack.message["text"])
         status = self.publisher.status()
         self.assertEqual(status["sequence"], 2)
         self.assertIn(status["permalink"], render_watch(self.watch, status))

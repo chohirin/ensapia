@@ -1,0 +1,81 @@
+{
+  "_comment": "공식 정보 사이트에서 읽은 공지의 관측 기록이다. 공지 이미지 자체는 담지 않는다. 저장소가 공개이므로 회사의 공지 이미지를 커밋하지 않는다. 검수에 필요한 것은 그림이 아니라 그림이 바뀌었는지이므로 주소와 해시와 시각만 남긴다.",
+  "checked_at": "2026-12-11T11:32:28+09:00",
+  "notices": {
+    "12976": {
+      "title": "[종료 임박] 각성 디스토피아",
+      "published": "2026-12-10T16:04:18",
+      "modified": "2026-12-10T16:04:20",
+      "link": "https://pockettwin-info.com/180410122026/12976/",
+      "images": [
+        {
+          "url": "https://app.pockettwin.kr/content/uploads/2026/12/1218_gacha/261218_end_gacha_info.png",
+          "digest": "6ef117783cf4d49d5e5658301248b1e91b3e8dbef6414d4c586512443877700a",
+          "size": 599434,
+          "last_modified": "Thu, 10 Dec 2026 06:56:57 GMT",
+          "error": null
+        }
+      ]
+    },
+    "12973": {
+      "title": "[뽑기] 각성 디스토피아 등장!",
+      "published": "2026-12-10T16:02:38",
+      "modified": "2026-12-10T16:02:41",
+      "link": "https://pockettwin-info.com/380210122026/12973/",
+      "images": [
+        {
+          "url": "https://app.pockettwin.kr/content/uploads/2026/12/1218_gacha/261218_gacha_info.png",
+          "digest": "0124a6822d0228c67cf35cb17ab67cfc658aa1676de3f3a09529a0becdd92323",
+          "size": 601305,
+          "last_modified": "Thu, 10 Dec 2026 06:56:57 GMT",
+          "error": null
+        }
+      ]
+    },
+    "12864": {
+      "title": "[종료 임박] 사랑의 일루미네이션 스케이트 이브",
+      "published": "2026-12-09T11:07:03",
+      "modified": "2026-12-09T11:07:06",
+      "link": "https://pockettwin-info.com/030709122026/12864/",
+      "images": [
+        {
+          "url": "https://app.pockettwin.kr/content/uploads/2026/12/1214_gacha/261214_end_gacha_info.png",
+          "digest": "2408191c0d9bef883b75efe026a1c1d93a081c605072a47b97c52f523c5b3510",
+          "size": 517862,
+          "last_modified": "Wed, 09 Dec 2026 01:59:55 GMT",
+          "error": null
+        }
+      ]
+    },
+    "12862": {
+      "title": "[뽑기] 사랑의 일루미네이션 스케이트 이브 등장!",
+      "published": "2026-12-09T11:05:48",
+      "modified": "2026-12-09T11:05:51",
+      "link": "https://pockettwin-info.com/480509122026/12862/",
+      "images": [
+        {
+          "url": "https://app.pockettwin.kr/content/uploads/2026/12/1214_gacha/261214_gacha_info.png",
+          "digest": "2fef07ee319345730e45b513ec55d83679334e28dc6ea28218b1d0fd55aac53d",
+          "size": 522153,
+          "last_modified": "Wed, 09 Dec 2026 01:59:55 GMT",
+          "error": null
+        }
+      ]
+    },
+    "12848": {
+      "title": "쿠폰 이벤트와 함께 찾아온 12월 스케줄 예고",
+      "published": "2026-12-09T10:40:56",
+      "modified": "2026-12-09T14:22:46",
+      "link": "https://pockettwin-info.com/564009122026/12848/",
+      "images": [
+        {
+          "url": "https://app.pockettwin.kr/content/uploads/2026/12/1210_coupon/261210_Schedule_info_coupon_2.png",
+          "digest": "9b31d769f5ff811f49e9cd9d204fcbe6e8b1b56b0962008737d9d52bc6a7cdba",
+          "size": 550306,
+          "last_modified": "Wed, 09 Dec 2026 05:20:18 GMT",
+          "error": null
+        }
+      ]
+    }
+  }
+}
