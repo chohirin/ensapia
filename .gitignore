@@ -10,3 +10,10 @@ __pycache__/
 
 # 임시 산출물
 .playwright-mcp/
+
+# 공지 이미지 캐시. 회사 저작물이므로 공개 저장소에 담지 않는다.
+.notice-cache/
+
+# 파이썬 가상 환경
+.venv/
+venv/
