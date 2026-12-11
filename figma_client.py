@@ -34,7 +34,8 @@ def exactly_one(nodes, label):
 class FigmaClient:
     base = "https://api.figma.com"
 
-    def __init__(self, file_key, token):
+    def __init__(self, file_key, token, *, oauth=False):
+        self.oauth = oauth
         self.token = token
         self.file_path = "/v1/files/" + quote(file_key, safe="")
         self.image_path = "/v1/images/" + quote(file_key, safe="")
@@ -45,7 +46,10 @@ class FigmaClient:
             raise FigmaError("Figma 응답 URL의 출처를 확인할 수 없습니다.")
         request = Request(url)
         if authenticated:
-            request.add_unredirected_header("X-Figma-Token", self.token)
+            if self.oauth:
+                request.add_unredirected_header("Authorization", "Bearer " + self.token)
+            else:
+                request.add_unredirected_header("X-Figma-Token", self.token)
         try:
             with urlopen(request, timeout=20) as response:
                 return response.read()

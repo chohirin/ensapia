@@ -91,7 +91,7 @@ def raw_cell(text):
     return {"type": "raw_text", "text": text}
 
 
-def message_content(report, block_id):
+def message_content(report, block_id, agreement_notes=None):
     counts = report["counts"]
     total = report["total"]
     item = report["item"]
@@ -110,7 +110,12 @@ def message_content(report, block_id):
         rows.append(cells)
         if row["status"] != "match":
             notes.append(f"{row['label']} ({row['owner']}) · {row['reason']}")
-    notes.append("관측 입력은 게임의 로컬 mock입니다. 댓글·대화 합의는 미수집입니다.")
+    if agreement_notes is None:
+        notes.append("관측 입력은 게임의 로컬 mock입니다. 댓글·대화 합의는 미수집입니다.")
+    else:
+        notes.extend(agreement_notes)
+        notes.append("관측 입력은 게임의 로컬 mock입니다.")
+        fallback.extend(agreement_notes)
     blocks = [
         {"type": "section", "block_id": block_id, "text": {"type": "plain_text", "text": summary}},
         rich_link(approved["url"], "Figma 승인 썸네일 · " + approved["label"]),
@@ -158,7 +163,8 @@ class SlackPublisher:
                 return True
             ts = get_value(db, "ts")
             if ts:
-                content = message_content(report, f"{claim['marker']}-{report['sequence']}")
+                content = message_content(report, f"{claim['marker']}-{report['sequence']}",
+                                          get_value(db, "agreement_notes"))
                 self.client.call("chat.update", {**content, "channel": self.channel, "ts": ts}, write=True)
             elif first_sender:
                 content = message_content(report, claim["marker"])
