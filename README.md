@@ -119,3 +119,50 @@ Figma 댓글과 Slack DM을 포함한 대화는 적용 시점과 예외 합의�
 일정은 한국 시간 기준이다. 남은 일정은 완료 기록이 아니며 공지와 배너를 포함한 전체 범위를 유지한다.
 
 다음 담당자의 체크인 재현 방법은 [PLAN.md](PLAN.md)의 7절과 [mock/README.md](mock/README.md)에 있다. 이번 작업은 문서만 갱신한 작업이며 코드 작성, 샘플 수정, fixture 실행, 테스트 실행, 커밋은 수행하지 않았다. 실연동과 최종 범위의 통합 검증은 구현 후 별도로 기록해야 한다.
+
+### Slack 검수표의 이미지 반영과 배포 일정
+
+개발팀은 기존 메시지의 각 행에서 **이미지 반영**을 확인하고, 같은 행의 **관측 근거·일정** 칸에서 두 줄을 읽는다. 첫 줄에는 관측된 그림이나 판정 이유를, 둘째 줄에는 최종 배포 일정을 표시한다. 담당자가 일정을 바꾼 경우 연결된 이전 인계의 일정을 괄호에 덧붙인다. Tracky는 Figma 댓글과 두 디자인 채널의 담당자 발언을 수집해 위치별 일정을 요약한다. 정정이 도착하면 같은 메시지에서 일정만 갱신한다. 필요한 출처를 읽을 수 없으면 ‘합의 확인 불가’, 수집은 했지만 해당 일정이 없으면 ‘일정 미확정’으로 표시한다.
+
+- 원본 채널과 게시 채널에 봇을 초대하고 `chat:write`, `channels:history`, `groups:history`를 설정한다. Socket Mode 앱 토큰은 `connections:write`를 사용한다. Event Subscriptions의 `message.channels`, `message.groups`는 입력 채널의 변경을 전달한다. 시작 시와 주기적으로 메시지와 답글을 다시 읽는다. 봇이 채널 스레드를 읽을 수 없으면 해당 채널에 권한이 있는 같은 워크스페이스의 `TRACKY_SLACK_HISTORY_TOKEN`을 사용할 수 있다.
+- Figma 수집용 토큰은 실행 환경의 `FIGMA_TOKEN` 또는 macOS 로그인 키체인 서비스 `ENSAPIA Tracky Figma`에서 읽는다. `figma_keychain_account`가 설정된 경우 지정한 계정을 우선한다.
+- `.integration/tracky.json`에 아래 형식으로 게시한 표마다 항목을 등록한다. `publisher_db`는 PR #9이 만든 채널별 게시 DB이며 검사 DB가 같은 디렉터리에 있어야 한다. 경로는 설정 파일 기준이다. `message_ts`는 문자열로 저장한다. 소스 채널의 공개 여부와 대상 배포의 Figma 댓글 스레드를 설정할 때 확인한다. 로컬 설정·DB·토큰은 Git에서 제외한다.
+
+```json
+{
+  "team": "T_WORKSPACE",
+  "poll_seconds": 60,
+  "tables": [{
+    "channel": "C_DEV",
+    "message_ts": "1790000000.123456",
+    "publisher_db": "WATCH_HASH.C_DEV.slack.sqlite3",
+    "file": "FIGMA_FILE_KEY",
+    "release": "2026-12-10-moonlight-hat",
+    "item": "moonlight-hat",
+    "figma_roots": ["원문 댓글 ID"],
+    "sources": {"C_DESIGN": "private", "C_HANDOFF": "public"},
+    "owners": {"shop-list": {"slack": "U_LIST"}, "shop-detail": {"slack": "U_DETAIL", "figma": "FIGMA_USER"}},
+    "slack_names": {"U_LIST": "목록 담당자", "U_DETAIL": "상세 담당자"}
+  }]
+}
+```
+
+담당자 계정을 팀에서 확인한 Slack 원문의 작성자로 지정할 때는 `owner_messages`에 위치별 `channel`, `ts`, `name`을 넣는다. 일반 스레드 답글은 부모 메시지에서 상품과 배포를 이어받는다. 독립 메시지로 작성된 정정은 운영자가 실제 인계와 정정을 대조한 경우에만 `correction_parents`에 `{"채널 ID": {"정정 ts": "원래 인계 ts"}}`로 연결한다.
+
+```sh
+python -m pip install -r requirements.txt
+python tracky_evidence.py .integration/tracky.json --once
+python tracky_evidence.py .integration/tracky.json --replay
+python tracky_evidence.py .integration/tracky.json --apply
+```
+
+첫 명령 실행으로 의존성을 설치한다. `--once`는 한 번 수집해 로컬 DB에 근거를 저장한다. `--replay`는 저장된 발언을 시각순으로 재생한다. 마지막 명령은 Socket Mode를 연결하고 이후 수집과 표 갱신을 계속한다. 이미 정정된 대화는 최초 수집이 끝난 시점의 최종 일정을 Slack 표의 해당 행에 표시한다.
+
+기존 표에 Unity 관측을 연결할 때는 그 표를 처음 게시한 샘플 폴더와 상태 디렉터리를 지정한다. 실행 전 기존 서버의 작업 폴더·브랜치·포트를 확인하고 같은 표를 게시하는 서버를 한 개만 운영한다.
+
+```sh
+python review_server.py --figma-file "$FIGMA_FILE" --samples "$ORIGINAL_SAMPLES" --state-dir "$ORIGINAL_STATE" \
+  --unity-project "$UNITY_PROJECT" --slack-channel "$CHANNEL" --post-to-slack --resume-message "$MESSAGE_TS"
+```
+
+Unity의 `moonlight-hat.asset`에서 List Thumbnail을 v3, Detail Thumbnail을 v2로 저장하면 다음 검사에서 목록만 반영 완료가 된다. Detail Thumbnail도 v3로 저장하면 두 행이 반영 완료가 된다. 같은 칸의 일정 줄은 두 단계 모두 담당자의 마지막 합의를 따른다.
