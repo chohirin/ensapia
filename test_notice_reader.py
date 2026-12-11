@@ -11,8 +11,45 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.error import HTTPError, URLError
 
 import notice_reader
+
+
+class FakeResponse:
+    """urlopen 이 돌려주는 응답을 흉내낸다."""
+
+    def __init__(self, body, headers=None):
+        self.body = body
+        self.headers = headers or {}
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class FakeServer:
+    """조건부 요청에 답하는 서버를 흉내낸다. 받은 요청 머리를 기록해 둔다.
+
+    이 서버는 캐시 동작을 확인하기 위한 것이다. 가진 표식이 지금 파일과 맞으면 304로
+    답하고 아니면 내용을 내려 준다. 실제 CloudFront 가 하는 것과 같은 규칙이다.
+    """
+
+    def __init__(self, body, etag):
+        self.body = body
+        self.etag = etag
+        self.requests = []
+
+    def serve(self, url, timeout=15.0, etag=None, since=None):
+        self.requests.append({"etag": etag, "since": since})
+        if etag is not None and etag == self.etag:
+            raise HTTPError(url, 304, "Not Modified", {}, None)
+        return FakeResponse(self.body, {"ETag": self.etag, "Last-Modified": "Thu, 10 Dec 2026 06:56:57 GMT"})
 
 
 def notice_payload(notice_id, title, published, modified, image_urls):
@@ -180,6 +217,102 @@ class NoticeReaderTests(unittest.TestCase):
         after = self.snapshot(self.read(), "2026-12-10T18:00:00+09:00")
         findings = notice_reader.compare_records(empty, after)
         self.assertTrue(all(finding["kind"] == "새 공지" for finding in findings))
+
+    # 캐시와 덮어쓰기
+
+    def test_cached_image_is_asked_again_with_its_mark(self):
+        """캐시가 있어도 서버에 다시 묻는지, 물을 때 가진 표식을 보내는지 본다.
+
+        캐시가 있다고 그냥 넘기면 같은 주소에 덮어쓴 변경을 영원히 놓친다. 그 경우가
+        이 도구가 잡아야 하는 것이므로 캐시는 묻지 않을 이유가 되지 못한다.
+        """
+        server = FakeServer(b"banner bytes", '"aaa111"')
+        with patch.object(notice_reader, "_get", server.serve):
+            first = notice_reader.observe_image(gacha_image)
+            second = notice_reader.observe_image(gacha_image)
+        self.assertEqual(len(server.requests), 2)
+        self.assertIsNone(server.requests[0]["etag"])
+        self.assertEqual(server.requests[1]["etag"], '"aaa111"')
+        self.assertEqual(first.digest, second.digest)
+        self.assertIsNone(second.error)
+
+    def test_unchanged_server_answers_from_cache_without_bytes(self):
+        """서버가 안 바뀌었다고 답하면 캐시로 같은 해시를 내는지 본다."""
+        server = FakeServer(b"banner bytes", '"aaa111"')
+        with patch.object(notice_reader, "_get", server.serve):
+            first = notice_reader.observe_image(gacha_image)
+            second = notice_reader.observe_image(gacha_image)
+        self.assertEqual(second.digest, first.digest)
+        self.assertEqual(second.size, len(b"banner bytes"))
+
+    def test_overwrite_at_the_same_url_is_caught_though_cached(self):
+        """주소가 그대로인데 내용만 바뀐 것을 캐시가 있어도 잡는지 본다.
+
+        고치기 전에는 캐시를 먼저 읽고 끝내서 이 경우를 놓쳤다. 주소가 열쇠라 주소가
+        같으면 캐시가 계속 맞았기 때문이다.
+        """
+        server = FakeServer(b"first version", '"aaa111"')
+        with patch.object(notice_reader, "_get", server.serve):
+            before = notice_reader.observe_image(gacha_image)
+            server.body, server.etag = b"overwritten version", '"bbb222"'
+            after = notice_reader.observe_image(gacha_image)
+        self.assertNotEqual(before.digest, after.digest)
+        self.assertEqual(after.size, len(b"overwritten version"))
+
+    def test_read_failure_is_not_answered_from_cache(self):
+        """서버를 못 읽었을 때 캐시로 답하지 않고 못 읽었다고 적는지 본다.
+
+        지금 상태를 모르는 것과 안 바뀐 것은 다르다. 캐시로 답하면 읽지도 못한 것을
+        확인한 것처럼 보고하게 된다.
+        """
+        server = FakeServer(b"banner bytes", '"aaa111"')
+        with patch.object(notice_reader, "_get", server.serve):
+            notice_reader.observe_image(gacha_image)
+
+        def refuse(url, timeout=15.0, etag=None, since=None):
+            raise URLError("connection refused")
+
+        with patch.object(notice_reader, "_get", refuse):
+            result = notice_reader.observe_image(gacha_image)
+        self.assertIsNone(result.digest)
+        self.assertIn("URLError", result.error)
+
+    def test_one_off_failure_is_retried_before_reporting(self):
+        """한 번 실패한 읽기를 다시 시도하는지 본다.
+
+        실제로 돌려 보니 멀쩡한 주소가 가끔 한 번 실패했다. 그 한 번을 못 읽었다고
+        보고하면 사람이 가서 확인하는데 실제로는 아무 문제가 없다.
+        """
+        calls = []
+
+        def flaky(url, timeout=15.0, etag=None, since=None):
+            calls.append(url)
+            if len(calls) == 1:
+                raise URLError("timed out")
+            return FakeResponse(b"banner bytes", {"ETag": '"aaa111"'})
+
+        with patch.object(notice_reader, "_get", flaky):
+            result = notice_reader.observe_image(gacha_image)
+        self.assertEqual(len(calls), 2)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.size, len(b"banner bytes"))
+
+    def test_missing_image_is_not_retried(self):
+        """404 는 다시 묻지 않고 한 번에 끝내는지 본다.
+
+        서버가 없다고 답한 것은 다시 물어도 같다. 되풀이해서 묻는 것은 상대 서버에
+        실례이고 결과도 달라지지 않는다.
+        """
+        calls = []
+
+        def missing(url, timeout=15.0, etag=None, since=None):
+            calls.append(url)
+            raise HTTPError(url, 404, "Not Found", {}, None)
+
+        with patch.object(notice_reader, "_get", missing):
+            result = notice_reader.observe_image(gacha_image)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("404", result.error)
 
 
 if __name__ == "__main__":

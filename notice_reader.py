@@ -9,8 +9,12 @@
 여부이므로, 주소와 해시와 시각만 기록한다. 내려받은 파일은 저장소 밖에 캐시한다.
 
 수집 정책도 확인했다. 대상 사이트의 robots.txt는 관리자 경로만 막고 사이트 지도를
-공개한다. 공개된 공지 목록을 읽는 것은 막혀 있지 않다. 그래도 한 번에 많이 읽지 않고
-캐시를 먼저 본다.
+공개한다. 공개된 공지 목록을 읽는 것은 막혀 있지 않다. 그래도 한 번에 많이 읽지 않는다.
+
+캐시를 먼저 보고 끝내지는 않는다. 공지 이미지는 같은 주소에 덮어쓰이는 경우가 있어서
+캐시가 있다고 넘기면 그 변경을 영원히 놓친다. 대신 가진 ETag를 함께 보내 서버에게
+바뀌었는지 묻는다. 안 바뀌었으면 서버가 304로 답하고 바이트는 오지 않으므로 캐시를
+쓰면서도 변경을 놓치지 않는다.
 """
 
 from __future__ import annotations
@@ -30,6 +34,10 @@ notice_api = "https://pockettwin-info.com/wp-json/wp/v2/posts"
 
 # 한 번에 읽는 공지 수. 많이 읽을 이유가 없다.
 default_limit = 10
+
+# 이미지 한 장을 읽어 보는 횟수. 실제로 돌려 보니 멀쩡한 주소가 가끔 한 번 실패한다.
+# 그 한 번을 못 읽었다고 보고하면 사람이 가서 확인하는데 실제로는 아무 문제가 없다.
+read_attempts = 2
 
 # 요청을 보낼 때 밝히는 이름. 사람을 식별하는 정보를 넣지 않는다.
 client_name = "pokecolo-twin-inspection-agent/0.1"
@@ -77,8 +85,14 @@ def _origin(url: str) -> str:
     return "https://" + stripped
 
 
-def _get(url: str, timeout: float = 15.0):
-    request = urllib.request.Request(url, headers={"User-Agent": client_name})
+def _get(url: str, timeout: float = 15.0, etag: str | None = None, since: str | None = None):
+    """주소를 읽는다. 가진 표식을 함께 보내면 서버가 안 바뀌었을 때 304로 답한다."""
+    headers = {"User-Agent": client_name}
+    if etag:
+        headers["If-None-Match"] = etag
+    if since:
+        headers["If-Modified-Since"] = since
+    request = urllib.request.Request(url, headers=headers)
     return urllib.request.urlopen(request, timeout=timeout)
 
 
@@ -97,26 +111,67 @@ def _strip_tags(text: str) -> str:
     return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", text)).strip()
 
 
+def _cache_paths(origin: str) -> tuple[Path, Path]:
+    """주소 하나에 딸린 캐시 파일과 표식 파일의 자리를 돌려준다."""
+    key = hashlib.sha256(origin.encode("utf-8")).hexdigest()[:24]
+    return cache_dir / (key + ".bin"), cache_dir / (key + ".json")
+
+
+def _read_marks(stamp: Path) -> dict:
+    if not stamp.exists():
+        return {}
+    try:
+        return json.loads(stamp.read_text(encoding="utf-8"))
+    except (ValueError, OSError):
+        return {}
+
+
 def observe_image(url: str, download=None) -> NoticeImage:
-    """이미지를 한 번 읽어 해시와 크기와 갱신 시각을 기록한다. 그림은 저장소 밖에 둔다."""
+    """이미지가 바뀌었는지 서버에 물어 해시와 크기와 갱신 시각을 기록한다.
+
+    캐시가 있어도 그냥 믿지 않는다. 가진 ETag를 보내 바뀌었는지 묻고, 서버가 304로
+    답할 때만 캐시를 쓴다. 캐시만 보면 같은 주소에 덮어쓴 변경을 놓치는데 그것이
+    이 도구가 잡아야 하는 경우다. 그림 자체는 저장소 밖에 둔다.
+    """
     origin = _origin(url)
-    cached = cache_dir / (hashlib.sha256(origin.encode("utf-8")).hexdigest()[:24] + ".bin")
+    cached, stamp = _cache_paths(origin)
     if download is not None:
         try:
             raw, last_modified = download(origin)
         except Exception as error:  # 주입한 읽기가 실패해도 검사를 멈추지 않는다
             return NoticeImage(origin, None, None, None, f"{type(error).__name__}: {error}")
-    elif cached.exists():
-        raw, last_modified = cached.read_bytes(), None
-    else:
+        return NoticeImage(origin, hashlib.sha256(raw).hexdigest(), len(raw), last_modified)
+
+    marks = _read_marks(stamp)
+    raw = last_modified = etag = None
+    for attempt in range(read_attempts):
         try:
-            with _get(origin) as response:
+            with _get(origin, etag=marks.get("etag"), since=marks.get("last_modified")) as response:
                 raw = response.read()
                 last_modified = response.headers.get("Last-Modified")
-        except (HTTPError, URLError, OSError) as error:
-            return NoticeImage(origin, None, None, None, f"{type(error).__name__}: {error}")
-        cache_dir.mkdir(parents=True, exist_ok=True)
-        cached.write_bytes(raw)
+                etag = response.headers.get("ETag")
+            break
+        except HTTPError as error:
+            if error.code == 304 and cached.exists():
+                # 서버가 안 바뀌었다고 답했다. 캐시를 쓰되 판정 근거는 서버의 답이다.
+                raw = cached.read_bytes()
+                return NoticeImage(origin, hashlib.sha256(raw).hexdigest(), len(raw),
+                                   marks.get("last_modified"))
+            # 서버가 답은 했다. 404 나 403 은 다시 물어도 같으므로 한 번에 끝낸다.
+            return NoticeImage(origin, None, None, None, f"HTTPError: {error}")
+        except (URLError, OSError) as error:
+            # 닿지 못한 경우만 다시 시도한다. 캐시가 있어도 그것으로 답하지 않는다.
+            # 지금 상태를 모르는 것과 안 바뀐 것은 다르다.
+            if attempt + 1 >= read_attempts:
+                return NoticeImage(origin, None, None, None, f"{type(error).__name__}: {error}")
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cached.write_bytes(raw)
+    stamp.write_text(
+        json.dumps({"url": origin, "etag": etag, "last_modified": last_modified},
+                   ensure_ascii=False),
+        encoding="utf-8",
+    )
     return NoticeImage(
         url=origin,
         digest=hashlib.sha256(raw).hexdigest(),
