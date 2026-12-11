@@ -1,0 +1,104 @@
+{
+  "_comment": "한 캠페인이 실제로 올라가는 자리를 적은 것이다. 2026년 12월 11일에 홈페이지와 게임과 SNS를 직접 보고 적었다. 같은 공지가 네 경로로 나가고 경로마다 잘린 모양과 글로 남는 정보가 다르다. 어긋남은 그 차이에서 생긴다. observe 는 이 자리를 어떻게 관측하는지이고 carries 는 그 자리가 무엇을 들고 있는지다. text 로 들고 있는 것은 글자로 바로 읽히고 image 로 들고 있는 것은 그림 안에 박혀 있어 눈으로 읽어야 한다.",
+  "checked_at": "2026-12-11",
+  "channels": [
+    {
+      "channel": "홈페이지",
+      "surfaces": [
+        {
+          "slot": "home-notice-list",
+          "label": "공지사항 목록",
+          "observe": "api",
+          "source": "pockettwin-info.com/wp-json/wp/v2/posts",
+          "shape": "정사각 썸네일",
+          "carries": { "제목": "text", "날짜": "text", "대표그림": "image" },
+          "automatic": true
+        },
+        {
+          "slot": "home-notice-detail",
+          "label": "공지 상세",
+          "observe": "api",
+          "source": "본문의 img 주소",
+          "shape": "702 x 2796 세로로 긴 그림",
+          "carries": { "제목": "text", "아이템이름": "image", "기간": "image", "확률": "image", "할인율": "image" },
+          "automatic": true,
+          "note": "본문에 글자가 한 자도 없다. 전부 그림 안에 있다."
+        }
+      ]
+    },
+    {
+      "channel": "게임",
+      "surfaces": [
+        {
+          "slot": "game-gacha-list",
+          "label": "뽑기 목록",
+          "observe": "capture",
+          "source": "앱 화면 캡처",
+          "shape": "가로로 넓은 배너와 글자줄",
+          "carries": { "세트이름": "text", "종료기간": "text", "할인율": "image", "대표아이템이름": "image", "등급": "image" },
+          "automatic": false,
+          "note": "기간이 글자로 나온다. 홈페이지 상세는 같은 기간을 그림 안에 넣는다. 기간을 바꾸면 이쪽은 쉽게 고쳐지고 저쪽은 다시 그려야 한다."
+        },
+        {
+          "slot": "game-gacha-detail",
+          "label": "뽑기 상세",
+          "observe": "capture",
+          "source": "앱 화면 캡처",
+          "shape": "확률 안내와 가격표",
+          "carries": { "확률": "text", "가격": "text", "확정조건": "text" },
+          "automatic": false
+        },
+        {
+          "slot": "game-gacha-result",
+          "label": "뽑기 결과",
+          "observe": "capture",
+          "source": "앱 화면 캡처",
+          "shape": "아이템 목록",
+          "carries": { "아이템이름": "text", "부위": "image", "등급": "image", "아이템썸네일": "image" },
+          "automatic": false,
+          "note": "아이템 이름이 글자로 나오는 유일한 게임 화면이다. 승인본과 이름을 맞출 수 있는 자리다."
+        },
+        {
+          "slot": "game-closet",
+          "label": "옷장",
+          "observe": "capture",
+          "source": "앱 화면 캡처",
+          "shape": "선반 격자 썸네일과 입은 아바타",
+          "carries": { "아이템썸네일": "image", "착용모습": "image" },
+          "automatic": false,
+          "note": "같은 아이템이 썸네일과 착용 모습으로 두 번 나온다. 한쪽만 갱신되는 사고가 일어날 수 있는 자리다."
+        }
+      ]
+    },
+    {
+      "channel": "인스타그램",
+      "surfaces": [
+        {
+          "slot": "instagram-post",
+          "label": "게시물",
+          "observe": "public-page",
+          "source": "instagram.com/pockettwin_official",
+          "shape": "정사각으로 다시 자른 그림",
+          "carries": { "그림": "image", "본문": "text" },
+          "automatic": false,
+          "note": "홈페이지 세로 그림을 정사각으로 다시 자른다. 다시 자르는 손이 한 번 더 들어가므로 빠질 수 있다."
+        }
+      ]
+    },
+    {
+      "channel": "엑스",
+      "surfaces": [
+        {
+          "slot": "x-post",
+          "label": "게시물",
+          "observe": "public-page",
+          "source": "x.com/p2x_official",
+          "shape": "그림과 글",
+          "carries": { "기간": "text", "혜택": "text", "해시태그": "text", "그림": "image" },
+          "automatic": false,
+          "note": "기간과 혜택을 글로 쓴다. 홈페이지 상세는 같은 것을 그림 안에 넣는다."
+        }
+      ]
+    }
+  ]
+}
