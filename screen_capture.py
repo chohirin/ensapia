@@ -136,3 +136,32 @@ def compare(before: Image.Image, after: Image.Image, screen: Screen) -> CaptureD
 def compare_paths(before: str | Path, after: str | Path, screen: Screen) -> CaptureDiff:
     with Image.open(before) as left, Image.open(after) as right:
         return compare(left.convert("RGB"), right.convert("RGB"), screen)
+
+
+def grid_boxes(origin, size, pitch, columns: int, rows: int):
+    """선반처럼 같은 간격으로 놓인 칸의 자리를 만든다.
+
+    옷장 선반에는 아이템마다 마네킹 썸네일이 하나씩 놓인다. 회사가 올린 리소스 수정
+    공지 두 건 가운데 하나가 섬네일 안에서 마네킹이 둘로 겹쳐 보이는 결함이었다.
+    선반을 통째로 한 장으로 견주면 어느 아이템이 틀렸는지 알 수 없으므로 칸으로 갈라
+    아이템마다 따로 견준다. 자리는 기기에서 재어 넣는다.
+    """
+    left, top = origin
+    width, height = size
+    step_x, step_y = pitch
+    boxes = []
+    for row in range(rows):
+        for col in range(columns):
+            x = left + col * step_x
+            y = top + row * step_y
+            boxes.append((x, y, x + width, y + height))
+    return tuple(boxes)
+
+
+def cut_cells(image: Image.Image, boxes):
+    """칸마다 잘라 낸다. 이름은 자리 번호로 둔다."""
+    pieces = {}
+    for index, box in enumerate(boxes):
+        if box[2] <= image.width and box[3] <= image.height:
+            pieces[index] = image.crop(box)
+    return pieces

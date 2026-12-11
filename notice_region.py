@@ -156,13 +156,26 @@ def where_text(box: tuple[int, int, int, int], size: tuple[int, int]) -> str:
     return f"위에서 {percent}% 지점의 {side}"
 
 
-def compare_images(before: Image.Image, after: Image.Image) -> RegionDiff:
-    """두 공지 이미지를 칸으로 갈라 견준다."""
-    if before.size != after.size:
-        return RegionDiff("review", after.size, (), 0, 0, 0,
-                          f"크기가 다릅니다. 전 {before.size[0]}x{before.size[1]},"
-                          f" 후 {after.size[0]}x{after.size[1]}. 같은 자리끼리 견줄 수 없습니다.")
+@dataclass(frozen=True)
+class CellScan:
+    """두 그림을 칸으로 갈라 센 결과.
 
+    자리로 묶기 전의 날 것이다. 자리로 묶으면 혼자 떨어진 칸이 버려지는데 움직이는
+    화면을 찾을 때는 그 한 칸도 알아야 해서 묶기 전 단계를 따로 내어 둔다.
+    """
+
+    changed: frozenset
+    strengths: dict
+    noise_cells: int
+    below_floor: int
+    cell: int
+    columns: int
+    rows: int
+    size: tuple[int, int]
+
+
+def changed_cells(before: Image.Image, after: Image.Image) -> CellScan:
+    """같은 크기의 두 그림에서 달라진 칸을 센다."""
     flags, width, height, below_floor = _changed_flags(before, after)
     cell, columns, rows = _grid(width, height)
 
@@ -187,6 +200,22 @@ def compare_images(before: Image.Image, after: Image.Image) -> RegionDiff:
                 strengths[(col, row)] = peak
             elif hits:
                 noise_cells += 1
+    return CellScan(frozenset(changed), strengths, noise_cells, below_floor,
+                    cell, columns, rows, (width, height))
+
+
+def compare_images(before: Image.Image, after: Image.Image) -> RegionDiff:
+    """두 공지 이미지를 칸으로 갈라 견준다."""
+    if before.size != after.size:
+        return RegionDiff("review", after.size, (), 0, 0, 0,
+                          f"크기가 다릅니다. 전 {before.size[0]}x{before.size[1]},"
+                          f" 후 {after.size[0]}x{after.size[1]}. 같은 자리끼리 견줄 수 없습니다.")
+
+    scan = changed_cells(before, after)
+    width, height = scan.size
+    cell, columns, rows = scan.cell, scan.columns, scan.rows
+    changed, strengths = scan.changed, scan.strengths
+    noise_cells, below_floor = scan.noise_cells, scan.below_floor
 
     regions = []
     for batch in _group(changed):
