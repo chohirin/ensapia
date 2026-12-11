@@ -14,7 +14,7 @@ python -m pytest -q
 `resvg-py`가 없으면 `layer_compare`가 임포트에서 막혀 테스트 다섯 묶음이 수집되지
 않는다. 테스트가 갑자기 다섯 개 에러로 끊기면 이것부터 본다.
 
-현재 177개다. 이 숫자가 줄면 무언가 깨진 것이다. `test_slack_publisher.py` 의
+현재 178개다. 이 숫자가 줄면 무언가 깨진 것이다. `test_slack_publisher.py` 의
 `same_message` 테스트는 게시기 두 개를 동시에 돌려 가끔 실패한다. 실제로는 하나만 켠다.
 
 ## 지금 상태
@@ -81,6 +81,7 @@ Unity PNG는 우리가 그린 SVG와 테두리가 조금 다르다. 봐주는 �
 
 파일 내용 조회도 한도가 있어 2026-12-15 16:12까지 막혔다. 한 번 받은 승인본은
 `.integration/approved-versions` 에 남겨 다시 쓴다. 이 폴더는 저장소에 올라가지 않는다.
+`run_unity_demo.ps1` 은 `--no-page-list` 로 새 승인이 있을 때만 파일 내용을 조회한다.
 
 ## 변경 부위 재검사와 합친 방법
 

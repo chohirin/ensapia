@@ -55,6 +55,7 @@ class ApprovalWatch:
         self.channel_id = channel_id
         self.mock_dir = mock_dir.resolve()
         self.kept_dir = state_dir / "approved-versions"
+        self.list_pages = True  # 끄면 승인 대기 페이지 표시를 포기하고 파일 내용 조회를 아낀다
         self._pages_after = 0  # 이 시각 전에는 페이지 목록을 다시 묻지 않는다
         self.push_ready = False  # 웹훅으로 신호를 한 번이라도 받았는지
         self.poll_note = "Figma를 주기적으로 확인합니다."
@@ -172,9 +173,10 @@ class ApprovalWatch:
                 set_value(db, "baseline_versions", baseline_versions)
             if baseline_versions:
                 print(f"Figma 승인 이력 확인 · {baseline_versions[0]['label']}", flush=True)
-        revision = self.client.revision()
-        if revision != old_revision:
-            self.discover(revision, old_revision is None)
+        if self.list_pages:
+            revision = self.client.revision()
+            if revision != old_revision:
+                self.discover(revision, old_revision is None)
         # 페이지 발견은 승인 목록 요청이나 승인 이미지 다운로드를 기다리지 않는다.
         versions = baseline_versions if baseline else self.client.approvals(
             self.prefix, self.approver_id, cursor)

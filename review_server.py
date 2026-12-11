@@ -124,6 +124,8 @@ def main():
                         help="승인 즉시 검사하도록 Figma 웹훅을 등록. 끝낼 때 지운다")
     parser.add_argument("--webhook-url", help="알림을 받을 공개 주소 (생략 시 cloudflared로 임시 주소 생성)")
     parser.add_argument("--webhook-port", type=int, default=8081)
+    parser.add_argument("--no-page-list", action="store_true",
+                        help="승인 대기 페이지 표시를 끄기. 파일을 고칠 때마다 쓰이는 월 한도 조회를 아낀다")
     parser.add_argument("--unity-project", type=Path,
                         help="상점 그림을 내보내는 Unity 프로젝트 폴더. 지정하면 관측 그림을 여기서 읽기")
     parser.add_argument("--watch-notices", action="store_true",
@@ -164,6 +166,7 @@ def main():
         watch = ApprovalWatch(client, args.figma_file, change, root_dir / ".integration", directory,
                               prefix=prefix, card_name=card_name, layer_name=args.thumbnail_name,
                               approver_id=args.approver_id, channel_id=args.slack_channel)
+        watch.list_pages = not args.no_page_list
         if args.unity_project:
             watch.unity_watch = UnityWatch(args.unity_project, directory, change["item"]["id"],
                                            on_change=watch.observation_changed)

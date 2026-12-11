@@ -161,6 +161,19 @@ class ApprovalTest(unittest.TestCase):
         self.assertEqual(report["counts"]["review"], len(self.slots))
         self.assertEqual(self.api.exports, ["2"])
 
+    def test_without_page_list_only_approvals_read_file_content(self):
+        self.watch.list_pages = False
+        with patch.object(self.client, "pages") as pages, patch.object(self.client, "revision") as revision:
+            for _ in range(3):
+                self.watch.poll()
+                self.api.revision += 1
+            self.api.versions.insert(0, approval(3))
+            self.watch.poll()
+            pages.assert_not_called()
+            revision.assert_not_called()
+        self.assertEqual(self.api.exports, ["2", "3"])
+        self.assertEqual(len(self.watch.results_after(0)), 1)
+
     def test_quota_exhausted_uses_kept_approval(self):
         self.watch.poll()
         # 다른 폴더에서 새로 시작해도 받아 둔 승인본이 있으면 파일 내용 조회 없이 검사한다.
