@@ -1,11 +1,31 @@
-"""두 상점 위치의 비교 결과와 카탈로그를 HTML로 표시한다."""
+"""노출 위치별 비교 결과와 카탈로그를 HTML로 표시한다.
+
+위치 수는 고정하지 않고 검사 결과에 담긴 만큼 표시한다.
+"""
 
 from datetime import datetime
 from html import escape
 from urllib.parse import quote, urlencode
 
+from notice_watch import summary_lines
 
-status_labels = {"match": "반영 완료", "mismatch": "미반영", "review": "확인 필요"}
+
+status_labels = {
+    "match": "반영 완료",
+    "mismatch": "미반영",
+    "partial": "부분 반영",
+    "review": "확인 필요",
+    "pending": "판정 보류",
+}
+
+
+def render_lines(result):
+    """영역 분석이 만든 설명 문장과 특이사항을 목록으로 적는다."""
+    lines = list(result.get("lines") or [])[1:] + list(result.get("notes") or [])
+    if not lines:
+        return ""
+    items = "".join(f"<li>{escape(line)}</li>" for line in lines)
+    return f'<ul class="detail">{items}</ul>'
 
 
 def image_url(path, checked_at):
@@ -56,11 +76,12 @@ def render_surface(surface, result, previous_path, rarity_labels, checked_at, tr
         </header>
         <div class="comparison">{observed}{approved}</div>
         <p class="reason">{escape(result['reason'])}</p>
+        {render_lines(result)}
         {render_trace(trace)}
         <footer class="evidence">
           <a href="{previous_url}">
             <img src="{previous_url}" alt="">이전 승인본</a>
-          <a href="{escape(surface['evidence_url'])}">위치 근거 (샘플)</a>
+          <a href="{escape(surface['evidence_url'])}">{escape(surface.get('evidence_label', '위치 근거 (샘플)'))}</a>
         </footer>
       </article>"""
 
@@ -86,10 +107,13 @@ def render_history(history, surfaces):
         by_slot = {result["slot"]: result for result in results}
         for slot in surfaces:
             trace = evidence[0].get(slot, {}) if evidence else {}
-            if slot not in by_slot:
-                cells.append(f"<td>{escape(trace.get('reason', '⑥ 적용 제외 · 집계 제외'))}</td>")
+            result = by_slot.get(slot)
+            if result is None:
+                # 범위에서 뺀 위치는 이유를 적는다. 근거가 없으면 위치를 늘리기 전에 남긴 이력이다.
+                excluded = trace.get("reason") if trace.get("excluded") else None
+                cells.append(f"<td>{escape(excluded)}</td>" if excluded
+                             else "<td><strong>검사 안 함</strong></td>")
                 continue
-            result = by_slot[slot]
             status = status_labels[result["status"]]
             cells.append(f"<td><strong>{status}</strong><br>{escape(result['reason'])}{render_trace(trace)}</td>")
         local_time = datetime.fromisoformat(checked_at).strftime("%Y-%m-%d %H:%M:%S.%f")
@@ -115,7 +139,7 @@ def render_watch(watch, delivery=None):
                if approved else "기준 버전을 기다리는 중")
     problem = f'<p role="alert">{escape(error)}</p>' if error else ""
     panel = (f'<section aria-label="Figma 감시"><h2>Figma 감시</h2>'
-             f'<p>최근 승인 {version}</p>{problem}<ul>{entries}</ul></section>')
+             f'<p>최근 승인 {version}</p><p>{"승인 알림 연결됨" if watch.push_ready else escape(watch.poll_note)}</p>{problem}<ul>{entries}</ul></section>')
     if approved and not inspection and not approved.get("input_error"):
         matched, total = watch.baseline_matches(approved)
         panel += f'<p>시작 기준 · 최근 승인본과 관측 이미지 일치 {matched}/{total}</p>'
@@ -124,6 +148,10 @@ def render_watch(watch, delivery=None):
         link = (f' · <a href="{escape(delivery["permalink"])}">Slack 결과표</a>'
                 if delivery["permalink"] else "")
         panel += f'<p>Slack {escape(delivery["channel"])} · {escape(state)}{link}</p>'
+    if watch.notice_watch:
+        lines = summary_lines(watch.notice_watch.latest()) or ["공지를 아직 확인하지 않았습니다."]
+        panel += ('<section aria-label="공지 감시"><h2>공지 감시</h2><ul>'
+                  + "".join(f"<li>{escape(line)}</li>" for line in lines) + "</ul></section>")
     if inspection:
         return render_review(inspection, history, panel)
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">

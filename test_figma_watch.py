@@ -74,8 +74,11 @@ class ApprovalTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.samples = shutil.copytree(mock_dir, self.root / "samples")
-        for slot in ("shop-list", "shop-detail"):
-            shutil.copyfile(self.samples / "hat-v2.svg", self.samples / "observed" / (slot + ".svg"))
+        # 위치 수를 적지 않고 샘플 목록에서 읽는다. 시작 상태는 모든 위치가 v2다.
+        surfaces = json.loads((self.samples / "surfaces.json").read_text(encoding="utf-8"))["surfaces"]
+        self.slots = [surface["slot"] for surface in surfaces]
+        for surface in surfaces:
+            shutil.copyfile(self.samples / "hat-v2.svg", self.samples / surface["observed_path"])
         self.change = json.loads((self.samples / "change.json").read_text())
         self.api = FigmaTransport()
         self.client = FigmaClient("file", "test-only")
@@ -103,7 +106,8 @@ class ApprovalTest(unittest.TestCase):
         self.watch = self.restart()
         self.watch.poll()
         report, = self.watch.results_after(0)
-        self.assertEqual(report["counts"], {"match": 0, "mismatch": 2, "review": 0})
+        self.assertEqual({k: n for k, n in report["counts"].items() if n}, {"mismatch": len(self.slots)})
+        self.assertEqual([row["slot"] for row in report["rows"]], self.slots)
         self.assertEqual((report["previous"]["id"], report["approved"]["id"]), ("2", "3"))
         self.assertIn("node-id=3%3A3", report["approved"]["url"])
         self.assertEqual(report["channel_id"], "CDEV")
@@ -112,7 +116,7 @@ class ApprovalTest(unittest.TestCase):
         self.assertIn("v3 · 승인됨", render_watch(self.watch))
         self.assertIn('method="post"', render_watch(self.watch))
         current = self.samples / report["approved"]["path"]
-        for count, slot in enumerate(("shop-detail", "shop-list"), start=1):
+        for count, slot in enumerate(reversed(self.slots), start=1):
             shutil.copyfile(current, self.samples / "observed" / (slot + ".svg"))
             self.watch.recheck()
             update, = self.watch.results_after(report["sequence"])
@@ -122,7 +126,7 @@ class ApprovalTest(unittest.TestCase):
         self.watch = self.restart()
         self.watch.poll()
         self.assertEqual(self.watch.results_after(report["sequence"]), [])
-        self.assertIn("2 / 2", render_watch(self.watch))
+        self.assertIn(f"{len(self.slots)} / {len(self.slots)}", render_watch(self.watch))
         self.assertEqual((self.samples / "hat-v2.svg").read_bytes(), (mock_dir / "hat-v2.svg").read_bytes())
 
     def test_http_routes_render_without_duplicate_and_explicitly_recheck(self):
@@ -154,8 +158,40 @@ class ApprovalTest(unittest.TestCase):
         self.watch.poll()
         report, = self.watch.results_after(0)
         self.assertIn("2개", report["approved"]["input_error"])
-        self.assertEqual(report["counts"]["review"], 2)
+        self.assertEqual(report["counts"]["review"], len(self.slots))
         self.assertEqual(self.api.exports, ["2"])
+
+    def test_without_page_list_only_approvals_read_file_content(self):
+        self.watch.list_pages = False
+        with patch.object(self.client, "pages") as pages, patch.object(self.client, "revision") as revision:
+            for _ in range(3):
+                self.watch.poll()
+                self.api.revision += 1
+            self.api.versions.insert(0, approval(3))
+            self.watch.poll()
+            pages.assert_not_called()
+            revision.assert_not_called()
+        self.assertEqual(self.api.exports, ["2", "3"])
+        self.assertEqual(len(self.watch.results_after(0)), 1)
+
+    def test_quota_exhausted_uses_kept_approval(self):
+        self.watch.poll()
+        # 다른 폴더에서 새로 시작해도 받아 둔 승인본이 있으면 파일 내용 조회 없이 검사한다.
+        fresh = self.root / "fresh"
+        shutil.copytree(self.root / "state" / "approved-versions", fresh / "approved-versions")
+        with patch.object(self.client, "pages", side_effect=FigmaError("HTTP 429", 300000)) as pages,                 patch.object(self.client, "thumbnail", side_effect=FigmaError("HTTP 429", 300000)):
+            watch = ApprovalWatch(self.client, "file", self.change, fresh, self.samples, prefix="승인/",
+                                  card_name="item:moonlight-hat", layer_name="thumbnail", approver_id="42")
+            watch.poll()
+            self.api.revision += 1
+            watch.poll()
+            self.assertEqual(watch.view()[1]["label"], "승인/v2")
+            pages.assert_called_once()
+            self.api.versions.insert(0, approval(3))
+            stop = Event()
+            with patch.object(stop, "wait", side_effect=lambda _: stop.set()) as wait:
+                watch.run(stop, 1)
+            wait.assert_called_once_with(600)
 
     def test_retry_after_export_failure_without_consuming_approval(self):
         self.watch.poll()
@@ -171,7 +207,7 @@ class ApprovalTest(unittest.TestCase):
         with ThreadPoolExecutor(max_workers=2) as pool:
             list(pool.map(lambda _: self.restart().poll(), range(2)))
         report, = self.watch.results_after(0)
-        self.assertEqual(report["counts"]["mismatch"], 2)
+        self.assertEqual(report["counts"]["mismatch"], len(self.slots))
         (self.samples / "observed/shop-detail.svg").unlink()
         self.watch.recheck()
         self.assertEqual(self.watch.results_after(report["sequence"])[0]["counts"]["review"], 1)

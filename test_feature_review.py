@@ -23,6 +23,8 @@ class FeatureRecheckTest(unittest.TestCase):
         self.root = shutil.copytree(mock_dir, Path(self.temp.name) / "mock")
         self.change = self.read("change.json")
         self.locations = self.read("surfaces.json")
+        # 이 파일은 목록과 상세 두 위치만 다룬다. 나머지 위치는 test_surface_scan이 본다.
+        self.locations["surfaces"] = self.locations["surfaces"][:2]
         self.surface = self.locations["surfaces"][0]
         self.slot = self.surface["slot"]
         self.box = [28, 50, 92, 120]

@@ -11,12 +11,26 @@ from resvg_py import svg_to_bytes
 mock_dir = Path(__file__).resolve().parent / "mock"
 thumbnail_size = 256
 
+# Unity 같은 다른 도구가 뽑은 그림. 우리가 SVG를 그린 결과와 테두리 픽셀이 조금씩 다르다.
+raster_suffixes = (".png", ".jpg", ".jpeg")
+
+
+def is_raster(path: str | Path) -> bool:
+    return Path(path).suffix.lower() in raster_suffixes
+
 
 def render_view(path: str | Path, expanded=False) -> Image.Image:
+    """mock 폴더 기준 경로의 그림을 고정 크기 RGBA 이미지로 렌더링한다.
+
+    판정, 영역 분석과 부위 재검사가 같은 그림을 보아야 하므로 렌더링은 이 함수 하나만 쓴다.
+    expanded는 SVG의 보이는 영역을 두 배로 넓혀 바깥에 숨은 요소까지 그린다.
+    """
     image_path = mock_dir / path
-    if image_path.suffix.lower() != ".svg":
+    if is_raster(image_path):
         with Image.open(image_path) as image:
-            return ImageOps.pad(image.convert("RGBA"), (thumbnail_size, thumbnail_size))
+            return ImageOps.pad(
+                image.convert("RGBA"), (thumbnail_size, thumbnail_size), color=(0, 0, 0, 0)
+            )
     source = image_path.read_text(encoding="utf-8-sig")
     if expanded:
         root = ET.fromstring(source)
@@ -37,10 +51,12 @@ def render_view(path: str | Path, expanded=False) -> Image.Image:
     )
     with Image.open(BytesIO(png)) as image:
         # resvg는 종횡비를 유지하므로 남는 영역을 투명하게 채운다.
-        canvas = ImageOps.pad(
+        return ImageOps.pad(
             image.convert("RGBA"), (thumbnail_size, thumbnail_size), color=(0, 0, 0, 0)
         )
-        return canvas
+
+
+render_image = render_view
 
 
 def compare_thumbnail(

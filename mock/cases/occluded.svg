@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="가려진 변경 사례 - 장식 뒤에 빨간 원이 숨어 있다">
+  <defs>
+    <mask id="crescent">
+      <circle cx="60" cy="86" r="27" fill="#ffffff"/>
+      <circle cx="76" cy="78" r="26" fill="#000000"/>
+    </mask>
+  </defs>
+  <rect width="256" height="256" fill="#F3F1FA"/>
+  <ellipse cx="128" cy="200" rx="88" ry="20" fill="#2E2456"/>
+  <path d="M128 44 L172 190 Q128 202 84 190 Z" fill="#3B2E6E"/>
+  <path d="M96 168 Q128 178 160 168 L164 186 Q128 196 92 186 Z" fill="#6C5CE7"/>
+  <circle cx="128" cy="178" r="5" fill="#FF3B30"/>
+  <circle cx="128" cy="178" r="7" fill="#CFE3FF"/>
+  <circle cx="60" cy="86" r="27" fill="#CFE3FF" mask="url(#crescent)"/>
+</svg>

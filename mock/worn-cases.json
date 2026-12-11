@@ -1,0 +1,30 @@
+{
+  "_comment": "착용 상태에서 일어날 수 있는 사고를 모은 샘플이다. 합성 결과 하나만 비교하면 가려진 변경을 놓친다는 것을 보이는 것이 목적이다. change는 items.json 을 어떻게 바꿀지 적은 것이고 expect는 세 입력을 따로 비교했을 때 기대하는 결과다.",
+  "base": "items.json",
+  "cases": {
+    "tint_only": {
+      "label": "색 파라미터만 바뀜",
+      "change": { "kind": "set_tint", "item_id": "mint-dress", "slot": "base", "value": "#6FD0B8" },
+      "expect": { "asset_changed": false, "tint_changed": true, "composite_changed": true, "missing_tint": false },
+      "note": "자산 파일은 그대로다. 파일 비교만 하면 아무 일도 없는 것으로 보인다."
+    },
+    "tint_missing": {
+      "label": "색을 못 입힘",
+      "change": { "kind": "drop_tint", "item_id": "mint-dress", "slot": "base" },
+      "expect": { "asset_changed": false, "tint_changed": true, "composite_changed": true, "missing_tint": true },
+      "note": "색 파라미터가 빠져 자산의 임시 회색이 그대로 나간다. 눈에 바로 보이는 사고다."
+    },
+    "hidden_lining": {
+      "label": "가려진 속단 레이어 변경",
+      "change": { "kind": "swap_asset", "item_id": "mint-dress", "value": "items/cases/mint-dress-lining.svg" },
+      "expect": { "asset_changed": true, "tint_changed": false, "composite_changed": false, "missing_tint": false },
+      "note": "속단이 겉감 뒤에 완전히 가려진다. 실제 게임에서 아바타는 움직이지 않으므로 어느 화면에서도 드러나지 않는다. 합성 결과만 비교하면 절대 잡히지 않고 레이어 이름으로만 잡힌다."
+    },
+    "shape_change": {
+      "label": "치마 모양 변경",
+      "change": { "kind": "swap_asset", "item_id": "mint-dress", "value": "items/cases/mint-dress-wide.svg" },
+      "expect": { "asset_changed": true, "tint_changed": false, "composite_changed": true, "missing_tint": false },
+      "note": "자산이 바뀌고 합성도 바뀐다. 가장 알아채기 쉬운 경우다."
+    }
+  }
+}
