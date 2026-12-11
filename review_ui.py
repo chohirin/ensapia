@@ -132,7 +132,7 @@ def render_history(history, surfaces):
       </details>"""
 
 
-def render_watch(watch, delivery=None):
+def render_watch(watch, delivery=None, *, can_recheck=True):
     pages, approved, error, inspection, history = watch.view()
     entries = "".join(f"<li>{escape(p['name'])} · {escape(p['status'])}</li>" for p in pages)
     version = ('<a href="' + escape(approved["url"]) + '">' + escape(approved["label"]) + '</a>'
@@ -144,7 +144,7 @@ def render_watch(watch, delivery=None):
         matched, total = watch.baseline_matches(approved)
         panel += f'<p>시작 기준 · 최근 승인본과 관측 이미지 일치 {matched}/{total}</p>'
     if delivery:
-        state = delivery["error"] or ("게시 준비됨" if delivery["ready"] else "봇 접근 확인 중")
+        state = delivery.get("status_text") or delivery.get("error") or ("게시 준비됨" if delivery["ready"] else "봇 접근 확인 중")
         link = (f' · <a href="{escape(delivery["permalink"])}">Slack 결과표</a>'
                 if delivery["permalink"] else "")
         panel += f'<p>Slack {escape(delivery["channel"])} · {escape(state)}{link}</p>'
@@ -153,14 +153,14 @@ def render_watch(watch, delivery=None):
         panel += ('<section aria-label="공지 감시"><h2>공지 감시</h2><ul>'
                   + "".join(f"<li>{escape(line)}</li>" for line in lines) + "</ul></section>")
     if inspection:
-        return render_review(inspection, history, panel)
+        return render_review(inspection, history, panel, can_recheck=can_recheck)
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
       <meta http-equiv="refresh" content="15"><title>Figma 승인 대기</title>
       <link rel="stylesheet" href="/review.css"></head>
       <body><main class="bar-inner">{panel}</main></body></html>"""
 
 
-def render_review(inspection, history, watch_panel=""):
+def render_review(inspection, history, watch_panel="", *, can_recheck=True):
     change, catalog = inspection.change, inspection.catalog
     results, checked_at = inspection.results, inspection.checked_at
     cards = "".join(
@@ -176,6 +176,9 @@ def render_review(inspection, history, watch_panel=""):
         if trace.get("excluded"):
             cards += f"<p>{escape(inspection.surfaces[slot]['label'])} · {escape(trace['reason'])}</p>"
     name = escape(change["item"]["name"])
+    method = "post" if watch_panel else "get"
+    recheck = (f'<form method="{method}" action="/review"><button type="submit">재검사</button></form>'
+               if can_recheck else "")
     return f"""<!doctype html>
 <html lang="ko">
 <head>
@@ -196,7 +199,7 @@ def render_review(inspection, history, watch_panel=""):
       <div><h1>{name}</h1><p>{escape(change['change_summary'])}</p></div>
       <div class="actions">
         <div class="progress"><span>{progress_label}</span><strong>{matched} / {total}</strong></div>
-        <form method="{'post' if watch_panel else 'get'}" action="/review"><button type="submit">재검사</button></form>
+        {recheck}
       </div>
     </header>
     <section class="surfaces" aria-label="위치별 검수 결과">{cards}</section>

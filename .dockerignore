@@ -1,0 +1,12 @@
+.git
+.env
+.env.*
+!.env.example
+.integration
+.tracky-data
+*.sqlite3*
+**/*.sqlite3*
+**/.env
+**/.env.*
+**/approved-cache
+.venv

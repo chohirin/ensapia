@@ -1,0 +1,13 @@
+# Set the team's actual DNS hostname in the Caddy service environment.
+{$TRACKY_HOST} {
+	request_body {
+		max_size 12MB
+	}
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		X-Frame-Options DENY
+	}
+	redir / /review
+	reverse_proxy 127.0.0.1:8080
+}

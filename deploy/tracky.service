@@ -1,0 +1,30 @@
+[Unit]
+Description=Tracky review server and evidence collector
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tracky
+Group=tracky
+WorkingDirectory=/opt/tracky
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TRACKY_ENV_FILE=/etc/tracky/tracky.env
+Environment=TRACKY_DATA_DIR=/var/lib/tracky
+ExecStartPre=/usr/bin/git -c safe.directory=/opt/tracky -C /opt/tracky rev-parse HEAD
+ExecStart=/opt/tracky/.venv/bin/python /opt/tracky/deployed_review.py --port 8080
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+KillMode=control-group
+StateDirectory=tracky
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -58,7 +58,7 @@ public class ShopExporter : AssetPostprocessor
         {
             project = Application.productName,
             unity_version = Application.unityVersion,
-            exported_at = DateTimeOffset.Now.ToString("yyyy-MM-ddTHH:mm:sszzz"),
+            exported_at = DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.ffffffzzz"),
         };
         foreach (var guid in AssetDatabase.FindAssets("t:ShopItem"))
         {

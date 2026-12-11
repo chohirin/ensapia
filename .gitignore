@@ -1,5 +1,9 @@
 # 행사 훅 설정. 등록한 폴더 경로마다 내용이 달라 공유하면 안 된다.
 .codex/
+.env
+.env.*
+!.env.example
+/.tracky-data/
 
 # 파이썬
 __pycache__/
