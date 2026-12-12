@@ -29,10 +29,10 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
 from urllib.request import Request, urlopen
 
-from figma_client import FigmaClient, FigmaError
-from safe_file import replace_file
-from slack_publisher import SlackClient, SlackError, raw_cell
-from tracky_env import load_env
+from tracky.figma_client import FigmaClient, FigmaError
+from tracky.safe_file import replace_file
+from tracky.slack_publisher import SlackClient, SlackError, raw_cell
+from tracky.tracky_env import load_env
 
 root_dir = Path(__file__).resolve().parent
 default_site = "https://chohirin.github.io/ensapia/"
@@ -698,7 +698,7 @@ def main():
     if (args.dry_run or args.existing_only) and not ok:
         raise SystemExit(1)
     if args.figma_webhook:
-        from figma_webhook import FigmaWebhook
+        from tracky.figma_webhook import FigmaWebhook
         trigger = FigmaTrigger(args.figma_file)
         if slack:
             names = sorted({i["name"] for n in read_notices(args.site, reader) for i in n["items"]})

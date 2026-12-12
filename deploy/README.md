@@ -26,10 +26,10 @@ Oracle 안내 기준 A1 월 무료량은 1,500 OCPU·시간과 9,000 GB·시간,
 
 ```sh
 python deploy_state.py "$TRACKY_CONFIG_PATH" "$ORIGINAL_SAMPLES" "$NEW_SNAPSHOT_DIR" \
-  --message 1796919968.320389
+  --message "$MESSAGE_TS"
 ```
 
-`$TRACKY_CONFIG_PATH`는 기존 `tracky_evidence.py`가 읽은 JSON 파일, `$ORIGINAL_SAMPLES`는 기존 검수 서버의 `--samples` 경로다. 대상 디렉터리는 새 이름을 지정한다. 운영 호스트에는 스냅샷 **내용**을 `/var/lib/tracky/`에 옮기고 `tracky` 소유로 설정한다. 테스트용 복사본은 `TRACKY_PUBLISH=false`로 기동한다. 이 모드에서 만든 검사 기록은 운영 게시에 사용하지 않는다.
+`$MESSAGE_TS`는 인계할 Slack 표의 메시지 시각 식별자다. `$TRACKY_CONFIG_PATH`는 기존 `tracky_evidence.py`가 읽은 JSON 파일, `$ORIGINAL_SAMPLES`는 기존 검수 서버의 `--samples` 경로다. 대상 디렉터리는 새 이름을 지정한다. 운영 호스트에는 스냅샷 **내용**을 `/var/lib/tracky/`에 옮기고 `tracky` 소유로 설정한다. 테스트용 복사본은 `TRACKY_PUBLISH=false`로 기동한다. 이 모드에서 만든 검사 기록은 운영 게시에 사용하지 않는다.
 
 ## 서버 기동과 전환
 
