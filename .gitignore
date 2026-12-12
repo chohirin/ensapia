@@ -32,3 +32,5 @@ venv/
 *.jpg
 *.jpeg
 
+# 연습용 공지 사이트 빌드 결과. gh-pages 브랜치에 따로 올린다.
+/practice_site/public/

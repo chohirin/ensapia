@@ -50,13 +50,18 @@ class HookHandler(BaseHTTPRequestHandler):
 
 
 class FigmaWebhook:
-    def __init__(self, watch, token, state_dir, port=8081, public_url=None):
+    def __init__(self, watch, token, state_dir, port=8081, public_url=None, events=("FILE_VERSION_UPDATE",),
+                 description="상점 썸네일 검수", name="figma-webhook", team_id=None):
         self.watch = watch
+        # 팀 웹훅은 팀 안 모든 파일의 알림을 보낸다. 파일 웹훅 한도가 작은 요금제에서 쓴다.
+        self.context = ("team", team_id) if team_id else ("file", watch.file_key)
+        self.events = tuple(events)
+        self.description = description
         self.token = token
         self.public_url = public_url
         self.passcode = secrets.token_urlsafe(32)
-        self.state = Path(state_dir) / "figma-webhook.json"
-        self.webhook_id = None
+        self.state = Path(state_dir) / (name + ".json")
+        self.webhook_ids = []
         self.tunnel = None
         self.closing = threading.Event()
         self.server = ThreadingHTTPServer(("127.0.0.1", port), HookHandler)
@@ -74,13 +79,23 @@ class FigmaWebhook:
         if event.get("event_type") == "PING":
             self.watch.push_ready = True
             print("Figma 웹훅 연결 확인 · 이제 승인하면 바로 검사합니다.", flush=True)
-        elif (event.get("event_type") == "FILE_VERSION_UPDATE"
-              and event.get("file_key") == self.watch.file_key
-              and str(event.get("label") or "").startswith(self.watch.prefix)):
+        elif event.get("file_key") != self.watch.file_key:
+            return 200
+        elif event.get("event_type") == "FILE_VERSION_UPDATE" and self.accepts(str(event.get("label") or "")):
             self.watch.push_ready = True
             print(f"Figma 승인 알림 · {event['label']}", flush=True)
             self.watch.notify(str(event.get("version_id") or ""))
+        elif event.get("event_type") == "FILE_COMMENT" and hasattr(self.watch, "on_comment"):
+            self.watch.push_ready = True
+            print("Figma 댓글 알림", flush=True)
+            self.watch.on_comment(event)
         return 200
+
+    def accepts(self, label):
+        # 감시기가 이름 규칙을 따로 정하면 그것을 쓰고, 아니면 승인 머리말로 시작하는지만 본다.
+        if hasattr(self.watch, "accepts"):
+            return self.watch.accepts(label)
+        return label.startswith(self.watch.prefix)
 
     def request(self, method, url, body=None):
         request = Request(url, method=method, data=json.dumps(body).encode() if body else None)
@@ -101,7 +116,10 @@ class FigmaWebhook:
 
     def remove(self, webhook_id):
         self.request("DELETE", f"{api_url}/{webhook_id}")
-        self.state.unlink(missing_ok=True)
+
+    def saved_ids(self):
+        saved = json.loads(self.state.read_text(encoding="utf-8"))
+        return saved.get("ids") or [saved["id"]]
 
     def open_tunnel(self, attempts=8, pause=10):
         """이 PC의 알림 문에 임시 인터넷 주소를 붙인다. 무료 주소는 가끔 거절당해 다시 요청한다."""
@@ -148,17 +166,20 @@ class FigmaWebhook:
             if self.state.exists():
                 # 지난번에 창을 그냥 닫아 남은 웹훅이다. 파일마다 세 개까지만 둘 수 있어 먼저 지운다.
                 try:
-                    self.remove(json.loads(self.state.read_text(encoding="utf-8"))["id"])
+                    for old in self.saved_ids():
+                        self.remove(old)
                 except (WebhookError, ValueError, KeyError) as error:
                     print(f"지난 웹훅 정리 실패 · {error}", flush=True)
+                self.state.unlink(missing_ok=True)
             url = self.public_url or self.open_tunnel()
-            created = self.request("POST", api_url, {
-                "event_type": "FILE_VERSION_UPDATE", "context": "file", "context_id": self.watch.file_key,
-                "endpoint": url.rstrip("/") + hook_path, "passcode": self.passcode,
-                "description": "상점 썸네일 검수",
-            })
-            self.webhook_id = str(created["id"])
-            self.state.write_text(json.dumps({"id": self.webhook_id}), encoding="utf-8")
+            for event_type in self.events:
+                created = self.request("POST", api_url, {
+                    "event_type": event_type, "context": self.context[0], "context_id": self.context[1],
+                    "endpoint": url.rstrip("/") + hook_path, "passcode": self.passcode,
+                    "description": self.description,
+                })
+                self.webhook_ids.append(str(created["id"]))
+                self.state.write_text(json.dumps({"ids": self.webhook_ids}), encoding="utf-8")
             print("Figma 웹훅 등록 완료 · 첫 연결 신호를 기다립니다.", flush=True)
             return True
         except (WebhookError, KeyError, OSError) as error:
@@ -172,11 +193,12 @@ class FigmaWebhook:
 
     def close(self):
         self.closing.set()
-        if self.webhook_id:
-            try:
-                self.remove(self.webhook_id)
-            except WebhookError as error:
-                print(f"웹훅 정리 실패 · 다음 실행 때 다시 지웁니다. {error}", flush=True)
+        try:
+            for webhook_id in self.webhook_ids:
+                self.remove(webhook_id)
+            self.state.unlink(missing_ok=True)
+        except WebhookError as error:
+            print(f"웹훅 정리 실패 · 다음 실행 때 다시 지웁니다. {error}", flush=True)
         self.stop_tunnel()
         self.server.shutdown()
         self.server.server_close()

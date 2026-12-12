@@ -15,7 +15,8 @@ public class ShopExporter : AssetPostprocessor
     const string itemsFolder = "Assets/Items/";
 
     [Serializable] class Surface { public string slot, asset_path, guid, tint, image, sha256, error; }
-    [Serializable] class Item { public string item_id, name; public List<Surface> surfaces = new List<Surface>(); }
+    // 이름, 등급, 가격도 함께 내보낸다. 에이전트가 공지와 합의 내용과 견준다.
+    [Serializable] class Item { public string item_id, name, rarity; public int price; public List<Surface> surfaces = new List<Surface>(); }
     [Serializable] class Manifest
     {
         public int format = 1;
@@ -64,7 +65,7 @@ public class ShopExporter : AssetPostprocessor
         {
             var item = AssetDatabase.LoadAssetAtPath<ShopItem>(AssetDatabase.GUIDToAssetPath(guid));
             if (item == null || string.IsNullOrEmpty(item.itemId)) continue;
-            var entry = new Item { item_id = item.itemId, name = item.displayName };
+            var entry = new Item { item_id = item.itemId, name = item.displayName, rarity = item.rarityLabel, price = item.price };
             entry.surfaces.Add(Write(item, "shop-list", item.listThumbnail));
             entry.surfaces.Add(Write(item, "shop-detail", item.detailThumbnail));
             manifest.items.Add(entry);

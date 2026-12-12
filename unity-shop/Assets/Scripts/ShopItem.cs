@@ -18,4 +18,9 @@ public class ShopItem : ScriptableObject
 
     [Header("그림에 곱하는 색. 흰색이면 원래 색 그대로다")]
     public Color tint = Color.white;
+
+    [Header("앱 화면. 보관함 분류와 아바타가 입었을 때 그림")]
+    public string category;
+    public Sprite inventoryThumbnail;
+    public Sprite wornSprite;
 }
