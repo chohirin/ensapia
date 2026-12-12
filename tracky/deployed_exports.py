@@ -110,18 +110,26 @@ class RemoteExports:
         record_issue(self.watch.database, "이미지 검수")
         return True
 
+    def prepare(self):
+        prepare_samples(self.original, self.live)
+        if (self.original / "approved-cache").is_dir():
+            shutil.copytree(self.original / "approved-cache", self.live / "approved-cache", dirs_exist_ok=True)
+        self.watch.mock_dir = self.live
+        self.watch.unity_watch = self.unity
+
     def inspect_manifest(self):
         if self.watch.unity_watch is None:
-            prepare_samples(self.original, self.live)
-            shutil.copytree(self.original / "approved-cache", self.live / "approved-cache", dirs_exist_ok=True)
-            self.watch.mock_dir = self.live
-            self.watch.unity_watch = self.unity
+            self.prepare()
         changed = self.unity.check()
         current = self.unity.latest()
         # A new save gets a real comparison even when its pixels are unchanged.
         # A retry after committing the report must reuse that comparison.
         with connection(self.watch.database) as db:
-            row = db.execute("SELECT handoff FROM reports ORDER BY id DESC LIMIT 1").fetchone()
+            row = db.execute("SELECT handoff FROM reports WHERE id > ? ORDER BY id DESC LIMIT 1",
+                             (self.watch.deployment_floor or 0,)).fetchone()
+        if self.watch.deployment_floor is not None and row is None:
+            # Keep the saved images ready for the first new approval, without inspecting a historical version.
+            return
         last = (json.loads(row[0]).get("unity") or {}) if row else {}
         if any(last.get(key) != current[key] for key in ("exported_at", "surfaces")):
             if not self.watch.observation_changed():

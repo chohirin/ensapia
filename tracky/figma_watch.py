@@ -62,6 +62,7 @@ class ApprovalWatch:
         self._wake = threading.Event()
         self._awaited = None
         self.unity_watch = None  # Unity 내보내기 감시. 켜면 관측 그림이 Unity에서 온다.
+        self.deployment_floor = None  # 운영 감시 도입 직전의 마지막 검사 순번
         self.notice_watch = None  # 실제 공지 감시. 켜지 않으면 인계에 싣지 않는다.
         identity = [file_key, change["release_id"], change["item"]["id"], prefix,
                     card_name, layer_name, approver_id, str(mock_dir.resolve())]
@@ -160,17 +161,20 @@ class ApprovalWatch:
 
     def poll(self):
         with connection(self.database) as db:
-            baseline = not get_value(db, "initialized")
-            baseline_versions = get_value(db, "baseline_versions") if baseline else None
+            deployed = self.deployment_floor is not None
+            initialized = "deployment_initialized" if deployed else "initialized"
+            baseline_key = "deployment_baseline_versions" if deployed else "baseline_versions"
+            baseline = not get_value(db, initialized)
+            baseline_versions = get_value(db, baseline_key) if baseline else None
             cursor = get_value(db, "cursor")
             old_revision = get_value(db, "revision")
         if baseline and baseline_versions is None:
             baseline_versions = self.client.approvals(self.prefix, self.approver_id, baseline=True)
             # 첫 승인본의 다운로드가 실패해도 재시도 중 생긴 승인을 건너뛰지 않는다.
             with connection(self.database, write=True) as db:
-                if get_value(db, "baseline_versions") is not None:
+                if get_value(db, baseline_key) is not None:
                     return
-                set_value(db, "baseline_versions", baseline_versions)
+                set_value(db, baseline_key, baseline_versions)
             if baseline_versions:
                 print(f"Figma 승인 이력 확인 · {baseline_versions[0]['label']}", flush=True)
         if self.list_pages:
@@ -188,7 +192,7 @@ class ApprovalWatch:
                     return  # 다른 감시기가 먼저 처리했다. 다음 조회에서 이어간다.
                 inserted = db.execute("INSERT OR IGNORE INTO approvals VALUES (?, ?)",
                                       (snapshot["id"], json.dumps(snapshot)))
-                if not inserted.rowcount:
+                if not inserted.rowcount and not baseline:
                     continue
                 if not baseline:
                     self.record(db, current, snapshot)
@@ -200,15 +204,21 @@ class ApprovalWatch:
                 elif snapshot.get("input_error"):
                     db.execute("UPDATE pages SET status=? WHERE name=?",
                                ("확인 필요", snapshot["page"]))
-                set_value(db, "previous", current)
+                if not current or current["id"] != snapshot["id"]:
+                    set_value(db, "previous", current)
                 set_value(db, "cursor", snapshot)
                 set_value(db, "initialized", True)
                 cursor = snapshot
         with connection(self.database, write=True) as db:
             set_value(db, "initialized", True)
+            if deployed and baseline:
+                if not versions:
+                    set_value(db, "cursor", None)
+                    set_value(db, "previous", None)
+                set_value(db, initialized, True)
             set_value(db, "error", None)
 
-    def record(self, db, previous, approved):
+    def record(self, db, previous, approved, *, new_approval=True):
         change = dict(self.change)
         change.update(
             triggered_by="figma_approved_version_registered",
@@ -218,7 +228,11 @@ class ApprovalWatch:
             change_summary=approved["description"] or approved["label"],
             evidence={"figma_url": approved["url"], "figma_version_label": approved["label"]},
         )
-        inspection = inspect_release(change, self.mock_dir)
+        unity = self.unity_watch.latest() if self.unity_watch else None
+        if self.deployment_floor is not None and not (self.unity_watch.export / "manifest.json").is_file():
+            unity = None
+        waiting = self.deployment_floor is not None and not (unity and unity.get("exported_at"))
+        inspection = inspect_release(change, self.mock_dir, waiting_for_unity=waiting)
         totals = {status: 0 for status in status_labels}
         rows = []
         for result in inspection.results:
@@ -231,8 +245,8 @@ class ApprovalWatch:
                        file_key=self.file_key, channel_id=self.channel_id,
                        checked_at=inspection.checked_at, previous=previous, approved=approved,
                        change_summary=change["change_summary"], total=len(rows), counts=totals,
-                       rows=rows, observation_source="unity_project" if self.unity_watch else "local_mock",
-                       unity=self.unity_watch.latest() if self.unity_watch else None, agreement_status="미수집",
+                       rows=rows, new_approval=new_approval, observation_source="unity_project" if self.unity_watch else "local_mock",
+                       unity=unity, waiting_for_unity=waiting, agreement_status="미수집",
                        notices=self.notice_watch.latest() if self.notice_watch else None)
         db.execute("INSERT INTO reports(version, inspection, handoff) VALUES (?, ?, ?)",
                    (approved["id"], json.dumps(asdict(inspection)), json.dumps(handoff)))
@@ -240,7 +254,7 @@ class ApprovalWatch:
     def recheck(self):
         with connection(self.database, write=True) as db:
             if db.execute("SELECT 1 FROM reports LIMIT 1").fetchone():
-                self.record(db, get_value(db, "previous"), get_value(db, "cursor"))
+                self.record(db, get_value(db, "previous"), get_value(db, "cursor"), new_approval=False)
 
     def observation_changed(self):
         """관측 그림이 달라졌을 때 검사한다. 승인 기준을 아직 못 읽었으면 거짓을 돌려준다.
@@ -267,7 +281,7 @@ class ApprovalWatch:
             if get_value(db, "cursor") != cursor:
                 return False  # 그사이 새 승인이 들어왔다. 다음 확인에서 새 기준으로 검사한다.
             set_value(db, "previous", previous)
-            self.record(db, previous, cursor)
+            self.record(db, previous, cursor, new_approval=False)
         return True
 
     def baseline_matches(self, approved):

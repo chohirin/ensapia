@@ -215,7 +215,7 @@ def _review_variants(slot, surface, change, directory, result, variants):
 
 
 def inspect_release(change=None, directory=None, *, event_name=None,
-                    grace=trigger.default_cache_grace):
+                    grace=trigger.default_cache_grace, waiting_for_unity=False):
     """같은 배포의 모든 노출 위치를 다시 읽고 위치별 비교 결과를 results에 담는다.
 
     change와 directory는 Figma 감시가 승인본과 샘플 폴더를 넘길 때 쓴다. 주지 않으면
@@ -248,6 +248,10 @@ def inspect_release(change=None, directory=None, *, event_name=None,
     traces = {}
     for surface in locations["surfaces"]:
         slot = surface["slot"]
+        if waiting_for_unity:
+            results.append(dict(slot=slot, status="pending", reason="Unity 저장본 대기",
+                                observed_path=surface["observed_path"], approved_path=change["approved_path"]))
+            continue
         result = _inspect_surface(slot, surface, change, directory)
         result, trace = _review_parts(slot, surface, change, directory or mock_dir, result)
         if trace:

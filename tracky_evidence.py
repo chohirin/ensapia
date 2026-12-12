@@ -67,7 +67,7 @@ def channel_messages(client, channel, workspace_url, thread_reader=None):
 class EvidenceTable:
     """PR #9의 실제 게시 영수증과 전송 완료된 검사 순번으로 한 표를 찾는다."""
 
-    def __init__(self, settings, directory, team):
+    def __init__(self, settings, directory, team, *, follow_publisher=False):
         self.settings = settings
         self.team = team
         self.channel = settings["channel"]
@@ -76,6 +76,11 @@ class EvidenceTable:
         if not self.database.name.endswith(suffix):
             raise ValueError("채널 ID와 게시 DB 파일명이 다릅니다.")
         self.report_db = self.database.with_name(self.database.name[:-len(suffix)] + ".sqlite3")
+        self.ts = settings.get("message_ts")
+        if follow_publisher:
+            if self.database.parent != directory.resolve() or self.report_db.resolve().parent != directory.resolve():
+                raise ValueError("운영 검수 DB는 상태 디렉터리 안에 있어야 합니다.")
+            return
         if not self.database.is_file() or not self.report_db.is_file():
             raise ValueError("기존 검사 DB와 게시 DB가 필요합니다.")
         with connection(self.database) as db:
@@ -151,15 +156,16 @@ class EvidenceTable:
             claim = get_value(db, "claim")["marker"]
             digest = hashlib.sha256(json.dumps(receipt, sort_keys=True).encode()).hexdigest()[:20]
             marker = f"{claim}-{get_value(db, 'sequence')}-evidence-{digest}"
-            history = client.call("conversations.history", {"channel": self.channel, "oldest": self.ts,
-                                  "latest": self.ts, "inclusive": "true", "limit": 1})
-            msg = next((m for m in history["messages"] if m["ts"] == self.ts), {})
+            ts = get_value(db, "ts")
+            history = client.call("conversations.history", {"channel": self.channel, "oldest": ts,
+                                  "latest": ts, "inclusive": "true", "limit": 1})
+            msg = next((m for m in history["messages"] if m["ts"] == ts), {})
             first = next(iter(msg.get("blocks", [])), {}).get("block_id", "")
             if msg.get("user") != bot_user or not (first == claim or first.startswith(claim + "-")):
                 raise SlackError("원래 봇과 검수표 표식을 확인할 수 없습니다.")
             if marker != first:
                 content = message_content(report, marker, schedules)
-                client.call("chat.update", {"channel": self.channel, "ts": self.ts, **content}, write=True)
+                client.call("chat.update", {"channel": self.channel, "ts": ts, **content}, write=True)
             set_value(db, "agreement_schedules", receipt)
             set_value(db, "agreement_update_at", datetime.now(timezone.utc).isoformat())
             return marker != first
@@ -191,9 +197,10 @@ def main():
     parser.add_argument("--once", action="store_true", help="한 번 수집하고 종료")
     parser.add_argument("--replay", action="store_true", help="저장된 근거만 시간순으로 로컬 재생")
     parser.add_argument("--apply", action="store_true", help="기존 검수표 특이사항 갱신")
+    parser.add_argument("--follow-publisher", action="store_true", help="운영 게시 DB에 새 승인의 영수증이 생기면 추적")
     args = parser.parse_args()
     config = json.loads(args.config.read_text())
-    tables = [EvidenceTable(s, args.config.parent, config["team"]) for s in config["tables"]]
+    tables = [EvidenceTable(s, args.config.parent, config["team"], follow_publisher=args.follow_publisher) for s in config["tables"]]
     if len({t.key for t in tables}) != len(tables):
         parser.error("검수표 설정이 중복되었습니다.")
     if args.replay:
@@ -222,6 +229,11 @@ def main():
 
     def poll():
         for table in tables:
+            if args.follow_publisher:
+                with connection(table.database) as db:
+                    published = get_value(db, "sequence") or 0
+                    if not get_value(db, "ts") or published <= (get_value(db, "deployment_floor") or 0):
+                        continue
             figma = FigmaClient(table.settings["file"], token or "")
             table.collect(bot, figma, identity["url"], reader)
             updated = args.apply and table.publish_notes(bot, identity["user_id"])

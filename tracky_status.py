@@ -40,28 +40,33 @@ def read_status(directory):
             "SELECT key,value FROM main.state WHERE key GLOB 'issue_*' AND value != 'null' ORDER BY key")]
         receipts = {k: json.loads(v) for k, v in db.execute(
             "SELECT key,value FROM slack.state WHERE key IN "
-            "('ts','sequence','delivery','error','evidence','evidence_error','source_errors','agreement_update_at')")}
-    if receipts.get("ts") != table["message_ts"]:
+            "('ts','sequence','delivery','error','evidence','evidence_error','source_errors','agreement_update_at','deployment_floor')")}
+    if "deployment_floor" not in receipts and receipts.get("ts") != table.get("message_ts"):
         raise ValueError("원본 Slack 메시지의 영수증을 확인하세요")
     item = report.get("item", {}).get("name") or table["item"]
     manifest = directory / "Exports/shop/manifest.json"
     lines = []
-    if not manifest.is_file():
+    floor = receipts.get("deployment_floor")
+    if floor is not None and sequence <= floor:
+        lines.append(f"{item} | 새 Figma 검수 승인 대기 · 이전 검사 {sequence}건")
+    if not manifest.is_file() and not report.get("waiting_for_unity"):
         lines.append(f"{item} | 입력 대기 · Unity 저장본 수신 전 | Slack 전송 대상 없음")
-    else:
+    elif manifest.is_file():
         received = json.loads(manifest.read_text())["exported_at"]
         if (report.get("unity") or {}).get("exported_at") != received:
             lines.append(f"[{kst(received)}] {item} | Unity 저장본 수신 · 검수 대기 | Slack 전송 대기")
     if report:
         receipt = receipts.get("delivery") or {}
         action = receipt.get("action") if receipt.get("sequence") == sequence else None
-        outcomes = {"posted": "Slack 신규 게시", "updated": "기존 Slack 표 갱신", "skipped": "Slack 알림 생략"}
+        outcomes = {"posted": "Slack 신규 게시", "updated": "기존 Slack 표 갱신", "skipped": "Slack 알림 생략",
+                    "awaiting_approval": "새 승인에서 Slack 표 게시 대기"}
         slack_state = outcomes.get(action, "Slack 전송 확인됨" if receipts.get("sequence") == sequence else "Slack 전송 대기")
         if action == "skipped":
             result = "검수 완료 · 변동 없음 · 이상 없음"
         else:
             rows = ", ".join(f"{r['label']} {status_labels[r['status']]}" for r in report["rows"])
-            prefix = "검수 완료" if report.get("unity") else "이관한 검수 기록"
+            prefix = "Unity 저장본 대기" if report.get("waiting_for_unity") else (
+                "검수 완료" if report.get("unity") else "이관한 검수 기록")
             result = f"{prefix} · {rows}"
         lines.append(f"[{kst(report['checked_at'])}] {item} | {result} | {slack_state}")
         approved = report.get("approved") or {}
@@ -79,7 +84,7 @@ def read_status(directory):
     if receipts.get("agreement_update_at"):
         lines.append(f"[{kst(receipts['agreement_update_at'])}] {item} | 기존 Slack 표 일정 갱신 확인")
     for key, stage in (("error", "Slack 전달 확인"), ("evidence_error", "합의 수집·표 갱신")):
-        if receipts.get(key):
+        if receipts.get(key) and not (key == "evidence_error" and floor is not None and sequence <= floor):
             lines.append(f"{item} | {stage} 실패 · {receipts[key]}")
     unavailable = (receipts.get("evidence") or {}).get("unavailable", [])
     for source in unavailable:

@@ -66,14 +66,55 @@ class SlackClient:
             result["scopes"] = {value.strip() for value in scopes.split(",")}
         return result
 
-    def preflight(self, channel):
+    def preflight(self, channel, team=None):
         identity = self.call("auth.test", {}, write=True)
+        if team and identity.get("team_id") != team:
+            raise SlackError("검수표에 설정한 Slack 워크스페이스와 다릅니다.")
         if not identity.get("bot_id"):
             raise SlackError("Slack Bot User OAuth Token이 필요합니다.")
         if "scopes" in identity and "chat:write" not in identity["scopes"]:
             raise SlackError("봇에 chat:write 권한이 필요합니다.")
         self.call("conversations.history", {"channel": channel, "limit": 1})
         return identity["user_id"]
+
+    def review_message(self, channel, user_id, report, ts):
+        """Verify a receipt, or find the bot's original table for this product and release."""
+        suffix = f" ({report['item']['id']}) · {report['release_id']}"
+
+        def receipt(msg):
+            blocks = msg.get("blocks") or []
+            if msg.get("user") != user_id or not blocks or msg.get("thread_ts", msg["ts"]) != msg["ts"]:
+                return None
+            header = blocks[0].get("text", {}).get("text", "").partition("\n")[0]
+            marker = re.fullmatch(r"(inspection-[a-f0-9]{32})(?:-.*)?", blocks[0].get("block_id", ""))
+            if marker and header.endswith(suffix) and any(b["type"] == "table" for b in blocks):
+                return msg["ts"], marker[1]
+            return None
+
+        if ts:
+            exact = self.call("conversations.history", dict(channel=channel, oldest=ts, latest=ts,
+                                                            inclusive="true", limit=1))["messages"]
+            for msg in exact:
+                if msg["ts"] == ts:
+                    found = receipt(msg)
+                    if not found:
+                        raise SlackError("기존 메시지의 검수 대상과 작성 봇을 확인할 수 없습니다.")
+                    return found
+        params = {"channel": channel, "limit": 100}
+        seen = set()
+        while True:
+            page = self.call("conversations.history", params)
+            for msg in page["messages"]:
+                found = receipt(msg)
+                if found:
+                    return found
+            cursor = (page.get("response_metadata") or {}).get("next_cursor")
+            if not cursor and not page.get("has_more") and not page.get("is_limited"):
+                return None
+            if not cursor or cursor in seen or page.get("is_limited"):
+                raise SlackError("Slack 검수표 이력을 끝까지 확인할 수 없습니다.")
+            seen.add(cursor)
+            params["cursor"] = cursor
 
     def find_post(self, channel, user_id, marker, oldest):
         params = {"channel": channel, "oldest": oldest, "limit": 100}
@@ -144,11 +185,13 @@ def message_content(report, block_id, schedules=None):
                f"반영 완료 {counts['match']}/{total} · 미반영 {counts['mismatch']}"
                + (f" · 부분 반영 {counts['partial']}" if counts.get("partial") else "")
                + f" · 확인 필요 {counts['review']}")
+    if report.get("waiting_for_unity"):
+        summary += f" · Unity 저장본 대기 {total}/{total}"
     rows = [[raw_cell(title) for title in ("위치", "담당자", "이미지 반영", "관측 근거·일정")]]
     notes = []
     fallback = [summary, approved["url"]]
     for row in report["rows"]:
-        status = status_labels[row["status"]]
+        status = "Unity 저장본 대기" if report.get("waiting_for_unity") else status_labels[row["status"]]
         schedule = (schedules or {}).get(row["slot"], "합의 확인 불가")
         source = ((report.get("unity") or {}).get("surfaces") or {}).get(row["slot"])
         description = observation(report, row)
@@ -163,7 +206,9 @@ def message_content(report, block_id, schedules=None):
         if row["status"] != "match":
             for line in (row.get("lines") or [])[1:2]:
                 notes.append(f"{row['label']} · {line}")
-    if report.get("unity"):
+    if report.get("waiting_for_unity"):
+        notes.append("Unity 저장본 대기")
+    elif report.get("unity"):
         notes.append(f"관측 입력은 연습용 Unity 프로젝트가 {report['unity']['exported_at']}에 내보낸 그림입니다."
                      " 실제 게임이 아닙니다.")
     else:
@@ -197,8 +242,9 @@ def quiet_repeat(report, previous, schedules, receipt):
 
 
 class SlackPublisher:
-    def __init__(self, watch, client, *, quiet_repeats=False):
+    def __init__(self, watch, client, *, quiet_repeats=False, team=None):
         self.watch = watch
+        self.team = team
         self.channel = watch.channel_id
         self.client = client
         self.quiet_repeats = quiet_repeats
@@ -218,7 +264,7 @@ class SlackPublisher:
         with connection(self.database, write=True) as db:
             sequence = get_value(db, "sequence") or 0
             receipt = get_value(db, "delivery") or {}
-            processed = max(sequence, receipt.get("sequence", 0))
+            processed = max(sequence, receipt.get("sequence", 0), self.watch.deployment_floor or 0)
             reports = self.watch.results_after(processed)
             if not reports:
                 return False
@@ -226,10 +272,42 @@ class SlackPublisher:
             if report["channel_id"] != self.channel:
                 raise SlackError("검수 결과의 수신 채널과 게시 설정이 다릅니다.")
             claim = get_value(db, "claim")
+            ts = get_value(db, "ts")
             first_sender = claim is None
-            if first_sender:
-                claim = {"marker": "inspection-" + uuid4().hex, "oldest": str(int(time.time()) - 60)}
-                set_value(db, "claim", claim)
+            if self.team:
+                if (report["release_id"], report["item"]["id"], report["file_key"]) != (
+                        self.watch.change["release_id"], self.watch.change["item"]["id"], self.watch.file_key):
+                    raise SlackError("검사 기록의 상품·릴리스·Figma 파일이 설정과 다릅니다.")
+                found = self.client.review_message(self.channel, self.user_id, report, ts)
+                pending = not ts and claim and claim.get("report") == report["sequence"]
+                if pending and found and claim["marker"] == found[1]:
+                    # The POST committed at Slack before its receipt reached SQLite.
+                    set_value(db, "ts", found[0])
+                    set_value(db, "sequence", report["sequence"])
+                    set_value(db, "agreement_schedules", claim["schedules"])
+                    set_value(db, "delivery", {"sequence": report["sequence"], "action": "posted"})
+                    return True
+                if pending and claim.get("uncertain"):
+                    raise SlackError("최초 게시 응답 미확인 · 기존 표를 찾는 중입니다.")
+                if not found and not report.get("new_approval"):
+                    set_value(db, "delivery", {"sequence": report["sequence"], "action": "awaiting_approval"})
+                    return True
+                target, marker = found or (None, None)
+                if target != ts:
+                    set_value(db, "permalink", None)
+                    set_value(db, "ts", target)
+                if found:
+                    claim = {"marker": marker}
+                elif not pending:
+                    claim = None
+                first_sender = not found
+            if claim is None:
+                message_id = uuid4()
+                claim = {"marker": "inspection-" + message_id.hex, "oldest": str(int(time.time()) - 60)}
+                if self.team:
+                    claim.update(report=report["sequence"], client_msg_id=str(message_id),
+                                 schedules=schedule_receipt(report["sequence"], stored_schedules(report, get_value(db, "evidence"))))
+            set_value(db, "claim", claim)
 
         rejected = None
         with connection(self.database, write=True) as db:
@@ -240,7 +318,7 @@ class SlackPublisher:
             schedules = stored_schedules(report, get_value(db, "evidence"))
             delivery = {"sequence": report["sequence"], "at": datetime.now(timezone.utc).isoformat(),
                         "action": "updated" if ts else "posted"}
-            if ts and sequence and self.quiet_repeats:
+            if ts and sequence and self.quiet_repeats and not (self.team and report.get("new_approval")):
                 prior = self.watch.results_after(sequence - 1)
                 if prior and prior[0]["sequence"] == sequence and quiet_repeat(
                         report, prior[0], schedules, get_value(db, "agreement_schedules")):
@@ -251,7 +329,11 @@ class SlackPublisher:
                                           schedules)
                 self.client.call("chat.update", {**content, "channel": self.channel, "ts": ts}, write=True)
             elif first_sender:
+                if self.team:
+                    schedules = claim["schedules"]["schedules"]
                 content = message_content(report, claim["marker"], schedules)
+                if self.team:
+                    content["client_msg_id"] = claim["client_msg_id"]
                 try:
                     result = self.client.call("chat.postMessage",
                                               {**content, "channel": self.channel, "unfurl_links": False,
@@ -260,9 +342,10 @@ class SlackPublisher:
                         raise SlackError("Slack 게시 영수증을 확인할 수 없습니다.")
                     ts = result["ts"]
                 except SlackError as error:
-                    if not error.rejected:
-                        raise
-                    set_value(db, "claim", None)
+                    if error.rejected:
+                        set_value(db, "claim", None)
+                    elif self.team:
+                        set_value(db, "claim", dict(claim, uncertain=True))
                     rejected = error
             else:
                 ts = self.client.find_post(self.channel, self.user_id, claim["marker"], claim["oldest"])
@@ -279,12 +362,13 @@ class SlackPublisher:
 
     def poll(self):
         if self.user_id is None:
-            self.user_id = self.client.preflight(self.channel)
+            self.user_id = self.client.preflight(self.channel, self.team)
         while self.deliver():
             pass
         with connection(self.database, write=True) as db:
             ts = get_value(db, "ts")
-            if ts and not get_value(db, "permalink"):
+            historical = self.team and (get_value(db, "sequence") or 0) <= (self.watch.deployment_floor or 0)
+            if ts and not historical and not get_value(db, "permalink"):
                 response = self.client.call("chat.getPermalink", {"channel": self.channel, "message_ts": ts})
                 set_value(db, "permalink", response["permalink"])
             set_value(db, "error", None)
