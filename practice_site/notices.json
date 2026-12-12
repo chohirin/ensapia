@@ -1,0 +1,36 @@
+{
+  "_comment": "연습용 공지 원본이다. 공지 그림은 이 값으로 그리고, 에이전트는 그림만 읽는다. 값은 시연을 위해 일부러 게임과 다르게 둔 곳이 있다.",
+  "site_title": "Tracky 연습용 공지",
+  "notices": [
+    {
+      "id": 102,
+      "date": "2026-12-12T12:00:00+09:00",
+      "category": "신상 입고",
+      "title": "[뽑기] 달빛 밤 뽑기 등장!",
+      "headline": "달빛 밤 뽑기",
+      "subline": "12월 12일 12:00 ~ 12월 19일 23:59",
+      "period": "2026-12-12 12:00 ~ 2026-12-19 23:59",
+      "theme": ["#2E2456", "#6C5BD4"],
+      "items": [
+        {"item_id": "moonlight-hat", "name": "달빛 모자", "rarity": "슈퍼레어", "price": 480, "picture": "moonlight-hat/moonlight-hat-v3.png"},
+        {"item_id": "strawberry-ribbon", "name": "딸기 리본", "rarity": "레어", "price": 120, "picture": "strawberry-ribbon/strawberry-ribbon.png"},
+        {"item_id": "sky-glasses", "name": "하늘 안경", "rarity": "노멀", "price": 100, "picture": "sky-glasses/sky-glasses.png"}
+      ]
+    },
+    {
+      "id": 101,
+      "date": "2026-12-11T12:00:00+09:00",
+      "category": "신상 입고",
+      "title": "[상점] 봄빛 코디 신상 입고!",
+      "headline": "봄빛 코디 신상",
+      "subline": "12월 11일 12:00 ~ 12월 25일 23:59",
+      "period": "2026-12-11 12:00 ~ 2026-12-25 23:59",
+      "theme": ["#2F8F77", "#9BE3C9"],
+      "items": [
+        {"item_id": "mint-dress", "name": "민트 원피스", "rarity": "슈퍼레어", "price": 450, "picture": "mint-dress/mint-dress.png"},
+        {"item_id": "lavender-shoes", "name": "라벤더 구두", "rarity": "레어", "price": 180, "picture": "lavender-shoes/lavender-shoes.png"},
+        {"item_id": "peach-bag", "name": "복숭아 가방", "rarity": "슈퍼레어", "price": 200, "picture": "peach-bag/peach-bag.png"}
+      ]
+    }
+  ]
+}
