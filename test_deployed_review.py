@@ -41,6 +41,24 @@ class RemoteExportTests(unittest.TestCase):
         self.assertEqual(blobs[rows["shop-list"]["image"]], hat(3))
         self.assertEqual(blobs[rows["shop-detail"]["image"]], hat(2))
 
+    def test_same_save_can_gain_a_catalog_without_changing_images(self):
+        from notice_agent import read_game
+        state = self.project / "remote"
+        inbox = RemoteExports(state, Mock(change={"item": {"id": "moonlight-hat"}}))
+        legacy = self.payload()
+        path = self.unity.folder / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["items"][0].update(name="달빛 모자", rarity="슈퍼레어", price=480)
+        manifest["items"].append(dict(item_id="sky-glasses", name="하늘 안경", rarity="노멀", price=80))
+        path.write_text(json.dumps(manifest))
+        with patch.object(RemoteExports, "apply"):
+            inbox.accept(legacy)
+            inbox.accept(self.payload())
+            inbox.accept(legacy)
+            game, _ = read_game(state)
+            self.assertEqual(game["하늘안경"]["price"], 80)
+            self.assertEqual(len(list((inbox.manifest.parent / "images").glob("*.png"))), 2)
+
     def test_partial_or_changed_export_is_not_sent(self):
         (self.unity.folder / "images/moonlight-hat-shop-detail.png").write_bytes(hat(3))
         with self.assertRaises(ValueError):

@@ -67,7 +67,26 @@ def validate(payload, item_id):
         entries.append(dict(slot=slot, sha256=digest, image=name, asset_path=asset, tint=tint))
     if set(images) != {e["slot"] for e in entries if "image" in e}:
         raise ValueError("unexpected image")
-    return {"format": 1, "exported_at": at.isoformat(), "items": [{"item_id": item_id, "surfaces": entries}]}, blobs
+    result = {"format": 1, "exported_at": at.isoformat(), "items": [{"item_id": item_id, "surfaces": entries}]}
+    if "catalog" in doc:
+        catalog = doc["catalog"]
+        if not isinstance(catalog, list) or not 0 < len(catalog) <= 10000:
+            raise ValueError("invalid Unity catalog")
+        ids, names = set(), set()
+        for row in catalog:
+            if (set(row) != {"item_id", "name", "rarity", "price"}
+                    or not all(isinstance(row[k], str) and row[k].strip() for k in ("item_id", "name", "rarity"))
+                    or type(row["price"]) is not int or row["price"] < 0):
+                raise ValueError("invalid Unity item")
+            name = "".join(row["name"].split())
+            if row["item_id"] in ids or name in names:
+                raise ValueError("duplicate Unity item")
+            ids.add(row["item_id"])
+            names.add(name)
+        if item_id not in ids:
+            raise ValueError("missing Unity item")
+        result["catalog"] = catalog
+    return result, blobs
 
 
 class RemoteExports:
@@ -123,9 +142,11 @@ class RemoteExports:
         if self.manifest.exists():
             old = json.loads(self.manifest.read_text())
             self.apply()
-            if old == manifest:
+            same_images = all(old[key] == manifest[key] for key in ("format", "exported_at", "items"))
+            if old == manifest or (same_images and "catalog" not in manifest):
                 return
-            if datetime.fromisoformat(manifest["exported_at"]) <= datetime.fromisoformat(old["exported_at"]):
+            enrich = same_images and "catalog" not in old
+            if not enrich and datetime.fromisoformat(manifest["exported_at"]) <= datetime.fromisoformat(old["exported_at"]):
                 raise OldExport("stale or ambiguous export time")
         for name, raw in blobs.items():
             path = self.unity.export / name

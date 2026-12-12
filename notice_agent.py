@@ -108,8 +108,7 @@ class OpenAIReader:
             with urlopen(request, timeout=120) as response:
                 data = json.load(response)
         except HTTPError as error:
-            detail = error.read(300).decode("utf-8", "replace")
-            raise AgentError(f"GPT 호출 실패 (HTTP {error.code}) {detail}") from error
+            raise AgentError(f"GPT 호출 실패 (HTTP {error.code})") from None
         except (OSError, URLError, ValueError) as error:
             raise AgentError("GPT에 연결할 수 없습니다.") from error
         text = data.get("output_text") or "".join(
@@ -174,7 +173,10 @@ def read_notices(site, reader, fetcher=None):
 
 def read_game(project):
     manifest = json.loads((Path(project) / "Exports" / "shop" / "manifest.json").read_text(encoding="utf-8"))
-    return {compact(item["name"]): item for item in manifest["items"]}, manifest["exported_at"]
+    items = manifest.get("catalog", manifest["items"])
+    if not items or any(not {"name", "rarity", "price"} <= item.keys() for item in items):
+        raise AgentError("Unity에서 이름·등급·가격을 포함한 전체 상품 목록을 기다립니다.")
+    return {compact(item["name"]): item for item in items}, manifest["exported_at"]
 
 
 def at_korea(value):
@@ -411,13 +413,14 @@ def message(rows, notices, exported_at, marker, checked_at, today=None):
 class NoticeAgent:
     def __init__(self, project, site, reader, slack=None, channel=None, figma=None, file_key=None,
                  workspace="https://thetracky.slack.com", state_dir=root_dir / ".integration", owners=None,
-                 asset_base=default_asset_base, sources=None):
+                 asset_base=default_asset_base, sources=None, existing_only=False):
         self.project, self.site, self.reader = Path(project), site, reader
         self.owners = owners or load_owners()
         self.asset_base = asset_base
         self.slack, self.channel, self.figma, self.file_key = slack, channel, figma, file_key
         self.sources = list(sources or [channel])  # 합의와 일정을 읽을 채널. 표는 channel에만 올린다.
         self.workspace = workspace
+        self.existing_only = existing_only
         self.state = Path(state_dir) / "notice-agent.json"
         self.state.parent.mkdir(parents=True, exist_ok=True)
 
@@ -428,6 +431,20 @@ class NoticeAgent:
         temp = self.state.with_suffix(".tmp")
         temp.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding="utf-8")
         replace_file(temp, self.state)
+
+    def verify_receipt(self, state):
+        ts, marker = state.get("ts"), state.get("marker", "")
+        if not self.slack or not ts or not marker.startswith("notice-agent-"):
+            raise AgentError("기존 공지 표의 게시 영수증이 필요합니다.")
+        identity = self.slack.call("auth.test", {}, write=True)
+        messages = self.slack.call("conversations.history", {
+            "channel": self.channel, "oldest": ts, "latest": ts, "inclusive": "true", "limit": 1})["messages"]
+        for msg in messages:
+            blocks = msg.get("blocks") or [{}]
+            if (msg["ts"] == ts and identity.get("bot_id") and msg.get("bot_id") == identity["bot_id"]
+                    and msg.get("user") == identity["user_id"] and blocks[0].get("block_id") == marker):
+                return
+        raise AgentError("공지 채널에서 기존 표의 작성 봇과 게시 표식을 확인할 수 없습니다.")
 
     def collect(self):
         notices = read_notices(self.site, self.reader)
@@ -450,14 +467,16 @@ class NoticeAgent:
         return notices, rows, exported_at, problems
 
     def check(self, publish=True):
-        notices, rows, exported_at, problems = self.collect()
         state = self.load()
+        if self.existing_only:
+            self.verify_receipt(state)
+        notices, rows, exported_at, problems = self.collect()
         marker = state.get("marker") or "notice-agent-" + hashlib.sha256(str(time.time()).encode()).hexdigest()[:12]
         content = message(rows, notices, exported_at, marker, datetime.now(korea).strftime("%Y-%m-%d %H:%M"))
         if problems:
             content["blocks"].append({"type": "context", "elements": [
                 {"type": "plain_text", "text": " / ".join(problems)}]})
-        digest = hashlib.sha256(json.dumps([rows, [n["image_sha256"] for n in notices], problems],
+        digest = hashlib.sha256(json.dumps([content["blocks"][1:], [n["image_sha256"] for n in notices]],
                                            ensure_ascii=False).encode()).hexdigest()
         if publish and self.slack and digest != state.get("digest"):
             if state.get("ts"):
@@ -476,7 +495,7 @@ class FigmaTrigger:
 
     approved_word = "승인 완료"
     prefix = ""
-    poll_note = "웹훅이 끊겼습니다. 프로그램을 다시 켜 주세요."
+    poll_note = "Slack과 Figma 댓글을 30초마다 확인합니다."
 
     def __init__(self, file_key):
         self.file_key = file_key
@@ -519,11 +538,14 @@ class Poller:
         self.stopped = threading.Event()
 
     def run(self):
-        while not self.stopped.wait(self.interval if self.ready else 0):
+        delay = 0
+        while not self.stopped.wait(delay):
+            delay = self.interval
             try:
                 self.poll()
             except (SlackError, FigmaError, OSError, ValueError, KeyError) as error:
                 print(f"{self.label} 새 글 확인 실패, {error}", flush=True)
+                delay = max(delay, getattr(error, "retry_after", 0))
 
     def start(self):
         threading.Thread(target=self.run, daemon=True).start()
@@ -589,6 +611,44 @@ class FigmaCommentWatcher(Poller):
         return False
 
 
+class ApprovalVersionWatcher(Poller):
+    label = "Figma 승인 버전"
+
+    def __init__(self, client, trigger):
+        super().__init__(trigger)
+        self.client = client
+        self.version = None
+
+    def poll(self):
+        path = self.client.file_path + "/versions"
+        version = None
+        while path:
+            page = self.client.get(path)
+            version = next((v["id"] for v in page["versions"] if self.trigger.accepts(v.get("label") or "")), None)
+            if version:
+                break
+            path = (page.get("pagination") or {}).get("next_page")
+        if self.ready and version and self.version != version:
+            self.trigger.notify(version)
+        self.ready, self.version = True, version
+
+
+class UnityExportWatcher(Poller):
+    label = "Unity 저장본"
+
+    def __init__(self, project, trigger):
+        super().__init__(trigger)
+        self.path = project / "Exports" / "shop" / "manifest.json"
+        self.last = None
+
+    def poll(self):
+        signature = self.path.stat().st_mtime_ns, datetime.now(korea).date()
+        if self.ready and signature != self.last:
+            self.trigger.reason = "Unity 저장본 또는 기준일 변경"
+            self.trigger.fired.set()
+        self.last, self.ready = signature, True
+
+
 def report(agent, publish):
     try:
         rows, notices, problems = agent.check(publish=publish)
@@ -598,8 +658,10 @@ def report(agent, publish):
                   f"{' / '.join(row['reasons'])}" + (f" / 일정 {row['schedule']}" if row.get("schedule") else ""), flush=True)
         for problem in problems:
             print("  " + problem, flush=True)
+        return not problems
     except (AgentError, SlackError, OSError, ValueError, KeyError) as error:
         print(f"확인 필요, {error}", flush=True)
+        return False
 
 
 def main():
@@ -619,18 +681,22 @@ def main():
     parser.add_argument("--webhook-team", default=os.getenv("TRACKY_FIGMA_TEAM"),
                         help="팀 웹훅으로 건다. 파일 웹훅 한도가 작은 요금제에서 쓴다")
     parser.add_argument("--dry-run", action="store_true", help="Slack에 올리지 않는다")
+    parser.add_argument("--existing-only", action="store_true", help="인계한 공지 표의 봇과 ts를 확인하고 갱신한다")
     args = parser.parse_args()
     if not os.getenv("OPENAI_API_KEY"):
         parser.error("OPENAI_API_KEY가 필요합니다.")
     if args.figma_webhook and not os.getenv("FIGMA_TOKEN"):
         parser.error("웹훅을 쓰려면 FIGMA_TOKEN이 필요합니다.")
-    reader = OpenAIReader(os.environ["OPENAI_API_KEY"], root_dir / ".integration" / "notice-ai")
+    state_dir = Path(os.getenv("TRACKY_NOTICE_STATE_DIR", root_dir / ".integration"))
+    reader = OpenAIReader(os.environ["OPENAI_API_KEY"], state_dir / "notice-ai")
     slack = SlackClient(os.environ["SLACK_BOT_TOKEN"]) if os.getenv("SLACK_BOT_TOKEN") else None
     figma = FigmaClient(args.figma_file, os.environ["FIGMA_TOKEN"]) if os.getenv("FIGMA_TOKEN") else None
     sources = [c.strip() for c in args.source_channels.split(",") if c.strip()] or [args.slack_channel]
     agent = NoticeAgent(args.project, args.site, reader, slack, args.slack_channel, figma, args.figma_file,
-                        sources=sources)
-    report(agent, not args.dry_run)
+                        state_dir=state_dir, sources=sources, existing_only=args.existing_only)
+    ok = report(agent, not args.dry_run)
+    if (args.dry_run or args.existing_only) and not ok:
+        raise SystemExit(1)
     if args.figma_webhook:
         from figma_webhook import FigmaWebhook
         trigger = FigmaTrigger(args.figma_file)
@@ -640,16 +706,19 @@ def main():
                 SlackWatcher(slack, source, trigger, names).start()
             print("Slack 새 글과 스레드 답글을 30초마다 확인합니다.", flush=True)
         FigmaCommentWatcher(figma, trigger).start()
+        UnityExportWatcher(args.project, trigger).start()
         print("Figma 댓글과 답글도 30초마다 확인합니다. 웹훅이 되면 그보다 먼저 반응합니다.", flush=True)
-        hook = FigmaWebhook(trigger, os.environ["FIGMA_TOKEN"], root_dir / ".integration", port=args.webhook_port,
+        hook = FigmaWebhook(trigger, os.environ["FIGMA_TOKEN"], state_dir, port=args.webhook_port,
                             events=("FILE_COMMENT", "FILE_VERSION_UPDATE"), description="공지 반영 확인",
-                            name="notice-webhook", team_id=args.webhook_team)
-        if not hook.start():
+                            name="notice-webhook", public_url=os.getenv("TRACKY_NOTICE_WEBHOOK_URL"))
+        if not hook.start(fallback_team=args.webhook_team):
+            ApprovalVersionWatcher(figma, trigger).start()
             print("Figma 웹훅 없이 30초 간격 확인으로 계속합니다.", flush=True)
         try:
             while True:
                 print(f"{datetime.now(korea):%H:%M:%S} {trigger.wait()} 알림을 받아 다시 확인합니다.", flush=True)
-                report(agent, not args.dry_run)
+                if not report(agent, not args.dry_run) and args.existing_only:
+                    raise SystemExit(1)
         except KeyboardInterrupt:
             pass
         finally:

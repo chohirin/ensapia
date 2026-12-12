@@ -159,7 +159,18 @@ class FigmaWebhook:
         ready = settled.wait(40) and found and tunnel.poll() is None
         return found[0] if ready else None
 
-    def start(self):
+    def register(self, url):
+        for event_type in self.events:
+            created = self.request("POST", api_url, {
+                "event_type": event_type, "context": self.context[0], "context_id": self.context[1],
+                "endpoint": url.rstrip("/") + hook_path, "passcode": self.passcode,
+                "description": self.description,
+            })
+            self.webhook_ids.append(str(created["id"]))
+            self.state.write_text(json.dumps({"ids": self.webhook_ids}), encoding="utf-8")
+            print(f"Figma {self.context[0]} 웹훅 등록 · {event_type}", flush=True)
+
+    def start(self, fallback_team=None):
         """문을 열고 Figma에 등록한다. 실패하면 이유를 적고 주기 조회만 쓴다."""
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         try:
@@ -172,14 +183,18 @@ class FigmaWebhook:
                     print(f"지난 웹훅 정리 실패 · {error}", flush=True)
                 self.state.unlink(missing_ok=True)
             url = self.public_url or self.open_tunnel()
-            for event_type in self.events:
-                created = self.request("POST", api_url, {
-                    "event_type": event_type, "context": self.context[0], "context_id": self.context[1],
-                    "endpoint": url.rstrip("/") + hook_path, "passcode": self.passcode,
-                    "description": self.description,
-                })
-                self.webhook_ids.append(str(created["id"]))
-                self.state.write_text(json.dumps({"ids": self.webhook_ids}), encoding="utf-8")
+            try:
+                self.register(url)
+            except WebhookError as error:
+                if not fallback_team or "limit" not in str(error).lower():
+                    raise
+                print(f"파일 웹훅 한도 · {error}", flush=True)
+                for webhook_id in self.webhook_ids.copy():
+                    self.remove(webhook_id)
+                    self.webhook_ids.remove(webhook_id)
+                self.state.unlink(missing_ok=True)
+                self.context = ("team", fallback_team)
+                self.register(url)
             print("Figma 웹훅 등록 완료 · 첫 연결 신호를 기다립니다.", flush=True)
             return True
         except (WebhookError, KeyError, OSError) as error:
