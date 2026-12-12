@@ -1,75 +1,163 @@
-# 팀 Linux 서버에서 달빛 모자 검수표 운영
+# Tracky 공용 서버 설치와 첫 검수표 확인
 
-팀원은 상품·릴리스별 Slack 이미지 검수표에서 결과를 확인한다. Azure는 Unity 저장본을 받아 검사하고 영구 디스크에 이력을 보존한다. 공유된 이미지 경로는 기존 인증으로 열린다.
+이 문서는 Tracky를 **팀 공용 서버 한 곳에 설치할 관리자**와 **상품을 저장할 Unity 개발자**를 위한 안내입니다. 설치가 끝나면 디자이너는 Figma에 새 디자인을 승인 버전으로 등록하고, 개발자는 Unity에서 수정한 상품을 저장합니다. 다른 팀원은 Slack 검수표를 열어 어디까지 반영됐는지 확인합니다.
 
-## Figma 승인 감시와 첫 게시
+처음 도입한다면 Figma 파일, 검사할 상점 아이템, 결과를 받을 Slack 채널을 먼저 정합니다. 계정과 권한을 준비했다면 아래에서 서버 설치를 시작하세요. 이미 서버를 운영 중인 팀에 합류한 개발자는 **Unity 개발 PC 연결**부터 진행하면 됩니다. [연동할 파일·상품·채널 준비](../docs/integrations/README.md) · [Unity 개발 PC 연결](#unity-개발-pc-연결)
 
-운영 서버는 처음 기동할 때 지정한 상품·릴리스의 최신 Figma 승인 버전을 시작 기준으로 저장한다. 이후 60초 간격으로 승인 이력을 조회하고, 재시작하면 저장한 버전 다음부터 이어간다. 서비스 로그의 `Figma 승인 감시 · 목록 조회 완료`에서 현재 기준을 확인한다. 새 승인의 이름은 `검수 승인/<릴리스>/<상품 ID>/<페이지 이름>` 형식이다.
+## 관리자가 팀 서버를 준비합니다
 
-새 승인이 들어오면 같은 채널에서 해당 상품·릴리스의 봇 이미지 검수표를 찾아 갱신한다. 표가 없으면 첫 검수 결과를 게시하고 메시지 ID를 게시 DB에 저장한다. Unity 저장본이 아직 없으면 위치별로 ‘Unity 저장본 대기’를 표시한다. 첫 저장본이 도착하면 같은 글에서 실제 비교 결과를 확인할 수 있다. Slack 조회 실패 시에는 게시를 보류하고 재시도한다.
+### 1. 프로그램 설치
 
-처음 구성할 때 `/var/lib/tracky`에 `samples/`와 `tracky.json`을 둔다. 설정은 기존과 같이 `team`과 `tables` 안의 이미지 검수 대상 한 건(`file`, `release`, `item`, `channel`, `publisher_db` 및 일정 수집 설정)을 사용한다. `publisher_db`는 상태 디렉터리 바로 아래의 `<이름>.<채널 ID>.slack.sqlite3` 파일명이다. 첫 기동 때 검사·게시 DB를 만든다. 기존 DB가 있으면 그대로 사용한다. `message_ts`는 과거 스냅샷 이관용으로 유지할 수 있다. 현재 메시지 ID는 게시 DB의 `ts`를 따른다. 공지 검수 서비스는 별도로 실행한다.
+팀 도메인으로 접속할 수 있고 검사 기록을 디스크에 보관할 Linux 서버를 준비합니다. Tracky는 서버에서 계속 실행되고, Caddy는 팀 도메인으로 들어오는 HTTPS 요청을 Tracky에 전달합니다. 운영자는 SSH로 서버에 접속합니다.
 
-## Mac에서 마지막 검수 확인
-
-배포 작업 폴더에서 `./deploy/tracky-status`를 실행한다. SSH로 서버의 검사 DB와 Slack 영수증을 읽는다. 입력 대기, 마지막 실제 검사 시각(KST), 위치별 결과, Slack 처리 및 현재 오류가 표시된다. 같은 저장본을 재전송하면 검사 이력을 재사용한다. 별도로 저장한 두 결과가 모두 정상이고 이미지·승인·확정 일정에 변화가 없으면 검수 이력만 추가한다.
-
-이 Mac의 SSH 설정은 Git에서 제외된 `.integration/azure-access/`의 `host`, `tracky-admin`, `known_hosts`에 있다. 다른 운영자가 조회할 때는 해당 운영자의 SSH 키와 검증한 호스트 공개키를 설정한다.
-
-## 월 0원 배포 대상
-
-팀이 관리 권한을 가진 상시 Linux 호스트가 있으면 그 호스트와 기존 DNS 이름을 사용한다. Oracle Cloud를 쓰면 무료 계정의 **홈 리전**에서 Always Free 대상 Ubuntu A1 인스턴스 1개, 1 OCPU, 메모리 4 GB, 기본 부트 볼륨 50 GB를 선택한다. SQLite와 그림을 이 볼륨에 둔다. 31일 계속 실행하면 최대 744 OCPU·시간과 2,976 GB·시간이다. 생성 직전에 테넌시의 다른 리소스를 포함해 무료 잔여량과 해당 가용 영역의 재고를 확인한다.
-
-Oracle 안내 기준 A1 월 무료량은 1,500 OCPU·시간과 9,000 GB·시간, 홈 리전의 부트·블록 볼륨 합계는 200 GB, 월 아웃바운드는 10 TB다. 체험 크레딧을 쓰지 않는 Always Free 리소스와 무료 이미지로 구성한다. 유료 계정 업그레이드, 로드 밸런서, 추가 디스크, 유료 DNS를 선택할 필요가 없다. 무료 계정에서도 Oracle이 유휴 인스턴스를 회수할 수 있으므로 영구 가동을 보장하지 않는다. [Oracle 무료 리소스 및 회수 조건](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm)
-
-필요한 권한은 팀 구획의 Compute·VCN·부트 볼륨 생성과 사용, SSH 관리, 기존 DNS 레코드 설정이다. VCN 인터넷 게이트웨이로 연결하고 TCP 80·443을 열며 SSH는 운영자의 네트워크에 한정한다. Python 포트 8080은 루프백에 둔다. 서버에서 Figma와 Slack으로 HTTPS 및 Socket Mode 연결이 가능해야 한다.
-
-## 서버와 상태 준비
-
-1. Python 3.11 이상, venv, Git, Caddy 2.10 이상을 설치하고 배포할 커밋을 `/opt/tracky`에 체크아웃한다. `/opt/tracky`에서 `python3 -m venv .venv`와 `.venv/bin/pip install -r requirements.txt`를 실행한다.
-2. Linux 서비스 계정 `tracky`와 같은 이름의 그룹을 만들고, 상태 디렉터리를 `sudo install -d -m 0700 -o tracky -g tracky /var/lib/tracky`로 준비한다. 서비스 계정에 코드와 venv 읽기 권한을 준다.
-3. 운영자 컴퓨터의 저장소 루트에서 `cp -n .env.example .env` 후 파일 권한을 `chmod 600 .env`로 제한한다. 빈 값은 로컬 편집기에서 입력한다. 형식은 한 줄에 `NAME=value`이며 값에 셸 따옴표를 씌울 필요가 없다. 서버 비밀은 플랫폼의 비밀 환경변수나 `/etc/tracky/tracky.env`에 넣는다. 파일은 `root:tracky`, 권한은 `0640`으로 둔다. 환경변수가 파일보다 우선한다.
-4. `FIGMA_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN`과 기존 Slack·Figma 읽기 권한을 준비한다. 봇의 채널 스레드 권한을 별도 계정이 제공하는 경우에만 `TRACKY_SLACK_HISTORY_TOKEN`을 설정한다. 조회용 `TRACKY_VIEW_PASSWORD`, 운영용 `TRACKY_OPERATOR_PASSWORD`, Unity 전송용 `TRACKY_UPLOAD_TOKEN`에 20자 이상의 서로 다른 임의 값을 사용한다. `TRACKY_PUBLIC_URL`은 경로가 없는 팀 HTTPS 주소다.
-5. 초기 검증에는 아래 명령으로 원래 검수기의 샘플·승인 캐시·검사 DB·Slack 게시 영수증을 새 디렉터리에 복사한다. 원본 설정과 두 DB의 채널·메시지·상품·배포가 일치해야 한다. 이 디렉터리에는 비공개 근거가 있어 운영자만 SSH로 전송한다.
+1. 서버에 Git, Python 3.11 이상과 venv, Caddy 2.10 이상을 설치합니다. 도메인을 서버에 연결하고 TCP 80·443을 엽니다. SSH 접속은 운영자 네트워크에 허용합니다. 서버에서 Figma·Slack API로 접속하고 Slack Socket Mode 연결을 맺을 수 있어야 합니다.
+2. 배포할 저장소 커밋을 `/opt/tracky`에 체크아웃합니다. 아래 명령은 서버의 이 폴더에서 실행합니다.
+3. 서비스를 실행할 Linux 계정·그룹 `tracky`를 만들고 코드와 가상환경에 읽기·실행 권한을 줍니다.
 
 ```sh
-python deploy_state.py "$TRACKY_CONFIG_PATH" "$ORIGINAL_SAMPLES" "$NEW_SNAPSHOT_DIR" \
-  --message "$MESSAGE_TS"
+cd /opt/tracky
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+sudo install -d -m 0700 -o tracky -g tracky /var/lib/tracky
+sudo install -d -m 0750 -o root -g tracky /etc/tracky
 ```
 
-`$MESSAGE_TS`는 인계할 Slack 표의 메시지 시각 식별자다. `$TRACKY_CONFIG_PATH`는 기존 `tracky_evidence.py`가 읽은 JSON 파일, `$ORIGINAL_SAMPLES`는 기존 검수 서버의 `--samples` 경로다. 대상 디렉터리는 새 이름을 지정한다. 운영 호스트에는 스냅샷 **내용**을 `/var/lib/tracky/`에 옮기고 `tracky` 소유로 설정한다. 테스트용 복사본은 `TRACKY_PUBLISH=false`로 기동한다. 이 모드에서 만든 검사 기록은 운영 게시에 사용하지 않는다.
+### 2. 검사할 상품과 Slack 채널 지정
 
-## 서버 기동과 전환
+서버는 한 번에 **상품 한 개와 릴리스 한 개**를 이미지 검수 대상으로 삼습니다. `/var/lib/tracky/samples/`에는 그 상품의 샘플 파일을, `/var/lib/tracky/tracky.json`에는 Figma 파일·상품·채널의 연결 정보를 둡니다. 둘 다 서비스 계정 `tracky`가 읽고 쓸 수 있어야 합니다.
 
-`deploy/Caddyfile`의 `{$TRACKY_HOST}`를 실제 DNS 호스트명으로 설정하고 Caddy의 사이트 설정으로 설치한다. 기존 사이트가 있는 서버에서는 해당 사이트 블록만 추가한다. 인증서 발급과 리디렉션은 Caddy가 처리한다. [Caddy HTTPS 설정](https://caddyserver.com/docs/quick-starts/reverse-proxy)
+<details>
+<summary>처음 설치할 때 쓸 설정 예시</summary>
+
+저장소에 포함된 상점으로 시작하려면 `mock/`의 내용을 `samples/`에 복사합니다. 이 샘플의 상품은 달빛 모자(`moonlight-hat`)입니다. 아래 JSON에서 워크스페이스·채널·파일·담당자 ID를 팀 값으로 바꾸세요. 다른 상품을 연결할 때는 `samples/change.json`의 `item.id`와 `release_id`도 설정의 `item`과 `release`에 맞춥니다.
+
+```json
+{
+  "team": "워크스페이스-ID",
+  "tables": [{
+    "file": "Figma-파일-키",
+    "release": "2026-12-10-moonlight-hat",
+    "item": "moonlight-hat",
+    "channel": "게시채널-ID",
+    "publisher_db": "shop.게시채널-ID.slack.sqlite3",
+    "sources": {"합의를-읽을-채널-ID": "private"},
+    "owners": {
+      "shop-list": {"slack": "목록-담당자-ID"},
+      "shop-detail": {"slack": "상세-담당자-ID", "figma": "상세-담당자-Figma-ID"}
+    }
+  }]
+}
+```
+
+`publisher_db`는 봇이 어느 Slack 글을 갱신할지 기록하는 파일 이름입니다. 파일명 속 채널 ID도 `channel`과 같은 값으로 바꿉니다. `sources`에는 비공개 채널이면 `private`, 공개 채널이면 `public`을 씁니다. 특정 Figma 댓글 스레드를 일정 근거로 연결하려면 같은 상품 설정의 `figma_roots`에 원댓글 ID 목록을 추가합니다. 첫 배포 시 검사 DB와 게시 DB는 서버가 생성합니다.
+
+</details>
+
+### 3. 서버 주소와 접속 권한 설정
+
+관리자는 `/etc/tracky/tracky.env`를 만들고 아래 값을 `이름=값` 형식으로 한 줄씩 입력합니다. 파일 소유자는 `root:tracky`, 권한은 `0640`으로 지정합니다. [환경변수 예제](https://github.com/yerin-lab/ensapia/blob/main/.env.example)
+
+| 무엇을 설정하나요? | 입력할 값 |
+| --- | --- |
+| Figma·Slack 연결 | 연동 단계에서 준비한 `FIGMA_TOKEN`, `SLACK_BOT_TOKEN`, `SLACK_APP_TOKEN` |
+| Unity가 전송할 서버 주소 | `TRACKY_PUBLIC_URL`에 경로 없는 팀 HTTPS 주소를 입력합니다. |
+| 이미지 조회와 Unity 전송 권한 | `TRACKY_VIEW_PASSWORD`, `TRACKY_OPERATOR_PASSWORD`, `TRACKY_UPLOAD_TOKEN`에 각각 다른 20자 이상의 값을 지정합니다. Unity 개발자에게는 서버 주소와 업로드 토큰을 전달합니다. |
+| Slack 실제 게시 | 새 운영 디렉터리에서는 `TRACKY_PUBLISH=true`로 설정합니다. 게시 없이 검증할 때는 복사한 별도 상태 디렉터리에서 `false`로 실행합니다. 검증에 쓴 디렉터리를 운영 모드로 열면 서버가 기동을 거부합니다. |
+
+### 4. 서버를 켜고 Figma 연결 확인
+
+기존 서버의 검사 이력을 이어받는 팀은 먼저 이 문서 끝의 **기존 서버 이전** 절차를 진행합니다. 처음 설치하는 팀은 `deploy/Caddyfile`의 `{$TRACKY_HOST}`를 팀 도메인으로 바꿔 Caddy의 사이트 설정에 추가한 뒤 다음 명령을 실행합니다.
 
 ```sh
+sudo caddy validate --config /etc/caddy/Caddyfile
 sudo install -m 0644 deploy/tracky.service /etc/systemd/system/tracky.service
 sudo systemctl daemon-reload
-sudo systemctl enable --now tracky
-sudo caddy validate --config /etc/caddy/Caddyfile
 sudo systemctl enable --now caddy
 sudo systemctl reload caddy
+sudo systemctl enable --now tracky
+sudo journalctl -u tracky -n 60 --no-pager
 ```
 
-운영 전환은 다음 순서로 한다.
+로그에서 `publishing=True`와 `Figma 승인 감시 · 목록 조회 완료`를 확인합니다. 이 시점의 최신 승인이 비교의 출발점입니다. 관리자가 디자이너에게 **이제 다음 승인 버전을 등록해도 된다**고 알려주세요.
 
-1. 별도 디렉터리의 복사본으로 기존 이미지 주소와 Unity 전송을 점검한다. 이미지 조회에는 기존 `viewer` 또는 `operator` 인증을 사용한다.
-2. 원본을 쓰는 로컬 서버와 근거 수집기의 작업 디렉터리·포트·터미널을 확인하고 해당 실행기까지 중지한다. 두 프로세스가 다시 뜨지 않는지 확인한다.
-3. 원격 검증 서비스를 멈춘 뒤 원래 Mac에서 **최종 스냅샷을 새로** 뜬다. 검증용 데이터를 별도 경로에 보관하고 원격 상태 경로에 최종 스냅샷을 설치한다. `TRACKY_PUBLISH=true`를 설정하고 서비스를 시작한다. 서버가 Figma 감시를 시작하면 게시기는 Slack 워크스페이스와 권한을 확인하고, 새 승인 결과를 전달할 때 봇과 검수표를 대조한다. 한 상태 디렉터리에는 한 실행기만 쓸 수 있다.
-4. Unity에서 저장한 후 Mac의 `./deploy/tracky-status`와 Slack 원본의 행·시각·메시지 ID를 확인한다. 재시작 후 동일한 파일 재전송으로 검사 이력이 늘지 않는지 본다. 역전환할 때도 현재 게시자를 먼저 중지하고 최신 상태를 인계한다.
+## Unity 개발 PC 연결
+
+1. 작업 PC에 Python 3.10 이상을 설치하고 팀의 Unity 프로젝트를 엽니다. 예제 프로젝트는 `unity-shop`입니다.
+2. `unity-shop/UserSettings/.env`를 만들고 아래 두 값을 관리자가 전달한 실제 값으로 바꿉니다.
+
+   ```dotenv
+   TRACKY_PUBLIC_URL=https://tracky.example.com
+   TRACKY_UPLOAD_TOKEN=관리자가-전달한-업로드-토큰
+   ```
+
+3. Unity에서 상품 에셋을 저장하거나 **Tracky → 지금 내보내기**를 선택합니다. 에디터가 상점 목록·상세에 사용하는 이미지와 상품 정보를 서버에 보냅니다. Python을 찾을 수 없다는 메시지가 뜨면 에디터 실행 환경의 `TRACKY_PYTHON`에 Python 실행 파일 경로를 지정합니다.
+
+예제 에디터가 자동 전송하는 **이미지**는 달빛 모자(`moonlight-hat`)의 목록·상세 이미지입니다. **가격과 등급**은 저장본에 포함된 전체 상품 목록에서 읽습니다. 다른 상품의 이미지를 시험할 때는 서버에 같은 상품을 설정하고 터미널 업로더에도 상품 ID를 지정합니다. 예를 들어 복숭아 가방을 설정했다면 저장소 루트에서 다음 명령으로 한 번 전송합니다.
 
 ```sh
-sudo systemctl restart tracky
-systemctl status tracky caddy --no-pager
-sudo journalctl -u tracky -n 60 --no-pager
-curl --fail "$TRACKY_PUBLIC_URL/healthz"
+TRACKY_ENV_FILE=unity-shop/UserSettings/.env python3 unity_transfer.py unity-shop --item peach-bag --once
 ```
 
-서비스 로그에서 시작한 커밋과 게시 활성 상태를 확인한다. `/healthz`는 서비스 응답 여부를 표시한다. 시스템 재부팅 시 systemd가 구동하며, 수집기 프로세스가 종료되면 서비스 전체가 재시작한다.
+## 첫 검수표 확인
 
-## Unity에서 한 번 설정하기
+| 팀에서 하는 일 | Slack에서 확인할 결과 |
+| --- | --- |
+| 서버가 v2를 기준으로 기억한 뒤 디자이너가 새 승인 v3를 등록합니다. 버전 이름은 `검수 승인/<릴리스>/<상품 ID>/<페이지 이름>` 형식을 사용합니다. | 서버가 기본 60초 간격으로 새 승인을 조회합니다. 지정 채널에 해당 상품·릴리스의 이미지 검수표를 올리고, 같은 봇의 표가 이미 있으면 기존 글을 갱신합니다. |
+| 첫 표가 올라왔는데 Unity 저장본이 아직 도착하지 않았습니다. | 표에 **Unity 저장본 대기**가 표시됩니다. 이전 테스트 글을 삭제했어도 새 승인부터 시작할 수 있습니다. |
+| 개발자가 Unity에서 상품 이미지를 수정해 저장합니다. | **같은 Slack 글**에서 상점 목록과 상세에 각각 승인 이미지가 반영됐는지 확인합니다. 같은 저장본을 재전송해도 검사가 중복되지 않습니다. |
 
-Unity 개발자 PC에 Python 3.10 이상을 설치하고 `unity-shop/UserSettings/.env`에 **`TRACKY_PUBLIC_URL`과 `TRACKY_UPLOAD_TOKEN` 두 값만** 넣는다. 에디터에서 Python 경로를 찾지 못하면 Unity 실행 환경의 `TRACKY_PYTHON`에 실행 파일 경로를 지정한다. 에셋을 저장하면 기존 내보내기가 목록·상세 PNG와 마지막에 manifest를 쓴다. 에디터는 전송 프로그램을 실행해 같은 manifest에 속하는 두 위치를 HTTPS로 함께 보내고 실패하면 재시도한다. 서버는 두 해시를 확인한 뒤 완성된 묶음만 검사한다. 같은 파일 재전송은 중복 검사를 만들지 않는다.
+표가 보이지 않으면 승인 조회 로그가 찍힌 **이후**에 버전을 등록했는지, 버전 이름의 릴리스·상품·페이지가 일치하는지, 봇이 게시 채널의 이력을 읽을 수 있는지 차례로 확인합니다.
 
-배치 모드나 터미널에서만 구동할 때는 저장소 루트의 업로더 전용 `.env`를 채우고 `python unity_transfer.py unity-shop`으로 변경을 감시하거나 `--once`로 현재 내보내기를 한 번 보낸다. 위치별 오류가 manifest에 명시되면 해당 위치는 확인 필요로 처리한다. 전송 중 한 파일만 바뀌었거나 옛 저장이 늦게 도착했으면 검증을 통과한 새 쌍을 기다린다.
+## 공지와 팀 대화를 바탕으로 가격·등급 확인
+
+팀이 공지에 쓴 가격과 게임 가격이 다를 때는 Slack이나 Figma 댓글에서 확정한 값까지 알아야 고칠 곳을 정할 수 있습니다. 이 대조를 담당하는 서버 프로그램이 `tracky-notice`입니다. 현재 그 결과는 **요구사항 검수표**라는 별도 Slack 글에 표시됩니다. 이 서비스를 켜기 전에도 위의 Figma 승인과 Unity 이미지 검수 흐름은 동작합니다.
+
+<details>
+<summary>관리자가 요구사항 검수표를 처음 게시하고 자동 갱신 켜기</summary>
+
+1. 연동 가이드에서 준비한 공지 사이트, Figma 파일, Slack 채널, OpenAI 키와 모델을 서버의 `/etc/tracky/tracky.env`에 입력합니다. 팀 도메인에서 Figma 웹훅을 받으려면 `TRACKY_NOTICE_WEBHOOK_URL`에 경로 없는 팀 HTTPS 주소를 넣습니다. [필요한 값과 용도](../docs/integrations/README.md#4-팀이-합의한-가격과-등급까지-확인하려면)
+2. Unity에서 한 번 내보내 서버에 상품명·가격·등급이 담긴 목록이 도착했는지 확인합니다.
+3. 처음 도입하는 팀은 아래 명령으로 **요구사항 검수표를 Slack에 한 번 게시**합니다. 서버가 이 글의 ID를 `/var/lib/tracky-notice/notice-agent.json`에 보관합니다. 이미 운영 중인 팀은 기존 요구사항 글과 게시 기록을 인계합니다.
+
+   ```sh
+   sudo install -d -m 0700 -o tracky -g tracky /var/lib/tracky-notice
+   sudo -u tracky env TRACKY_ENV_FILE=/etc/tracky/tracky.env TRACKY_NOTICE_STATE_DIR=/var/lib/tracky-notice \
+     /opt/tracky/.venv/bin/python /opt/tracky/notice_agent.py /var/lib/tracky
+   ```
+
+4. 첫 글과 게시 기록이 준비되면 아래 서비스를 켭니다. 제공된 서비스는 `--existing-only`로 그 글의 작성 봇과 게시 기록을 확인합니다. 이후 상품 관련 대화·댓글이나 Unity 저장본이 바뀌면 다시 검사하고 결과가 달라진 글을 갱신합니다.
+
+   ```sh
+   sudo install -m 0644 deploy/tracky-notice.service /etc/systemd/system/tracky-notice.service
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now tracky-notice
+   ```
+
+</details>
+
+## 운영 중 상태 확인
+
+관리자는 팀 HTTPS 주소의 `/healthz`에서 서버 응답을, 아래 명령에서 마지막 검사 시각과 목록·상세 판정, Slack 게시·갱신 여부, 오류를 확인할 수 있습니다. 요구사항 검수의 실행 기록은 `sudo journalctl -u tracky-notice -n 60 --no-pager`에서 확인합니다.
+
+```sh
+sudo -u tracky /opt/tracky/.venv/bin/python /opt/tracky/tracky_status.py /var/lib/tracky
+```
+
+기존 운영자의 SSH 설정을 사용하는 작업 PC에서는 `./deploy/tracky-status`로 같은 내용을 볼 수 있습니다. 이 단축 명령은 `.integration/azure-access/`의 `host`, `tracky-admin`, `known_hosts`를 사용합니다.
+
+<details>
+<summary>기존 서버 이전</summary>
+
+이미 게시한 이미지 검수표와 검사 이력을 새 서버에서도 이어갈 때 적용합니다.
+
+1. 검증이 필요하면 별도 상태 디렉터리에서 복사본을 `TRACKY_PUBLISH=false`로 기동해 Unity 전송과 이미지 조회를 확인한 뒤 검증 서비스를 종료합니다.
+2. 기존 서버에서 Slack에 게시하던 검수기와 일정 수집기를 중지합니다. 기존 설정 파일, 샘플 경로, 이미지 검수표의 Slack 메시지 ID로 새 디렉터리에 최종 스냅샷을 만듭니다.
+
+   ```sh
+   python3 deploy_state.py "$TRACKY_CONFIG_PATH" "$ORIGINAL_SAMPLES" "$NEW_SNAPSHOT_DIR" \
+     --message "$MESSAGE_TS"
+   ```
+
+3. 관리자가 스냅샷 내용을 새 서버의 `/var/lib/tracky/`로 전송하고 소유자를 `tracky`로 설정합니다. `TRACKY_PUBLISH=true`로 새 서비스를 켠 뒤 다음 승인·저장 때 기존 Slack 글이 갱신되는지 확인합니다. 요구사항 검수도 이전할 때는 기존 게시자를 중지하고 `/var/lib/tracky-notice/`의 상태도 인계합니다. 이전 서버로 되돌릴 때도 현재 게시자를 먼저 중지하고 최신 상태를 옮깁니다.
+
+</details>
