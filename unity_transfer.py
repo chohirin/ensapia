@@ -40,8 +40,12 @@ def pack(export, item_id):
         images[entry["slot"]] = base64.b64encode(raw).decode("ascii")
     if path.read_bytes() != original:
         raise ValueError("export changed during transfer preparation")
+    bundle = {"manifest": manifest, "images": images}
+    if any("price" in row or "rarity" in row for row in manifest["items"]):
+        bundle["catalog"] = [{key: row[key] for key in ("item_id", "name", "rarity", "price")}
+                             for row in manifest["items"]]
     manifest["items"] = [item]
-    payload = json.dumps({"manifest": manifest, "images": images}, ensure_ascii=False).encode()
+    payload = json.dumps(bundle, ensure_ascii=False).encode()
     if len(payload) > max_payload:
         raise ValueError("export exceeds transfer limit")
     return payload

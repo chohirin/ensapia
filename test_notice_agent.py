@@ -1,4 +1,5 @@
 import json
+import pytest
 
 import notice_agent as na
 
@@ -217,6 +218,37 @@ def test_figma_comment_watcher_wakes_on_new_comment_or_reply():
     watcher = na.FigmaCommentWatcher(Figma(), trigger)
     assert watcher.poll() is False and watcher.poll() is False
     assert watcher.poll() is True and trigger.reason == "새 댓글"
+
+
+def test_existing_only_requires_the_original_bot_and_marker(tmp_path):
+    slack = FakeSlack()
+    agent = na.NoticeAgent(tmp_path, "site", None, slack, "C1", state_dir=tmp_path, existing_only=True)
+    with pytest.raises(na.AgentError):
+        agent.check()
+    agent.save({"ts": "111.222", "marker": "notice-agent-original"})
+    with pytest.raises(na.AgentError):
+        agent.check()
+    assert all(method not in ("chat.update", "chat.postMessage") for method, *_ in slack.calls)
+
+
+def test_version_poll_fallback_detects_named_approval():
+    class Figma:
+        file_path = "/v1/files/F"
+
+        def get(self, path):
+            return {"versions": self.versions}
+
+    figma = Figma()
+    trigger = na.FigmaTrigger("F")
+    watcher = na.ApprovalVersionWatcher(figma, trigger)
+    figma.versions = [{"id": "1", "label": "검수 승인/v2"}]
+    watcher.poll()
+    figma.versions.insert(0, {"id": "2", "label": "초안"})
+    watcher.poll()
+    assert not trigger.fired.is_set()
+    figma.versions.insert(0, {"id": "3", "label": "검수 승인/v3"})
+    watcher.poll()
+    assert trigger.fired.is_set()
 
 
 def test_reply_without_item_name_follows_parent_comment():

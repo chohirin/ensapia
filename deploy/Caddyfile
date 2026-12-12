@@ -9,6 +9,9 @@
 		X-Frame-Options DENY
 	}
 	@service path /mock/* /unity/export /healthz
+	handle /figma-webhook {
+		reverse_proxy 127.0.0.1:8082
+	}
 	handle @service {
 		reverse_proxy 127.0.0.1:8080
 	}

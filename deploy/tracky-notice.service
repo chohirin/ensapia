@@ -1,0 +1,29 @@
+[Unit]
+Description=Tracky notice review and Slack table updater
+After=network-online.target caddy.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=tracky
+Group=tracky
+WorkingDirectory=/opt/tracky
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TRACKY_ENV_FILE=/etc/tracky/tracky.env
+Environment=TRACKY_NOTICE_STATE_DIR=/var/lib/tracky-notice
+ExecStart=/usr/bin/flock --nonblock --no-fork /var/lib/tracky-notice/writer.lock /opt/tracky/.venv/bin/python /opt/tracky/notice_agent.py /var/lib/tracky --existing-only --figma-webhook
+Restart=always
+RestartSec=30
+KillSignal=SIGINT
+TimeoutStopSec=45
+StateDirectory=tracky-notice
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
