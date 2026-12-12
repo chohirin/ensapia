@@ -11,14 +11,15 @@ import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from tracky.deployed_exports import InspectionFailed, InvalidExport, OldExport, RemoteExports
 from tracky.figma_client import FigmaClient, FigmaError
-from tracky.figma_watch import ApprovalWatch, connection, get_value
-from review_server import ReviewHandler, resume_report
+from tracky.figma_watch import ApprovalWatch, connection, get_value, set_value
+from review_server import ReviewHandler
 from tracky_status import record_issue
 from tracky.slack_publisher import SlackClient, SlackPublisher
 from tracky.tracky_env import load_env, root
@@ -30,12 +31,9 @@ class Deployment:
     def __init__(self, directory, env):
         config = json.loads((directory / "tracky.json").read_text())
         if len(config["tables"]) != 1:
-            raise ValueError("expected one original Slack receipt")
+            raise ValueError("expected one image review target")
         settings = config["tables"][0]
-        self.table = EvidenceTable(settings, directory, config["team"])
-        for db in (self.table.database, self.table.report_db):
-            if db.parent != directory:
-                raise ValueError("receipt must be inside the persistent directory")
+        table = EvidenceTable(settings, directory, config["team"], follow_publisher=True)
         self.lock = threading.RLock()
         self.origin = env.get("TRACKY_PUBLIC_URL", "").rstrip("/")
         self.passwords = {role: env.get(key, "") for role, key in
@@ -57,11 +55,17 @@ class Deployment:
         client = FigmaClient(settings["file"], env.get("FIGMA_TOKEN", ""))
         self.watch = ApprovalWatch(client, settings["file"], change, directory, samples,
                                    prefix=f"검수 승인/{settings['release']}/{item}/", card_name=f"item:{item}",
-                                   layer_name="thumbnail", channel_id=settings["channel"], database=self.table.report_db)
+                                   layer_name="thumbnail", channel_id=settings["channel"], database=table.report_db)
         self.watch.list_pages = False
-        self.watch.poll_note = "Unity 내보내기를 기다리는 중"
-        resume_report(self.watch, settings["message_ts"])
+        self.watch.poll_note = "Figma 승인 버전을 확인 중"
+        with connection(self.watch.database, write=True) as db:
+            floor = get_value(db, "deployment_floor")
+            if floor is None:
+                floor = db.execute("SELECT COALESCE(MAX(id), 0) FROM reports").fetchone()[0]
+                set_value(db, "deployment_floor", floor)
+        self.watch.deployment_floor = floor
         self.exports = RemoteExports(directory, self.watch)
+        self.exports.prepare()
         if self.active:
             if not self.online or not env.get("SLACK_BOT_TOKEN") or not env.get("SLACK_APP_TOKEN"):
                 raise ValueError("configure Figma, Slack bot and Socket Mode credentials")
@@ -71,32 +75,26 @@ class Deployment:
             if original.scheme != "https" or not original.hostname or original.path or original.query or original.fragment or original.username:
                 raise ValueError("set the public HTTPS origin before activation")
             slack = SlackClient(env["SLACK_BOT_TOKEN"])
-            identity = slack.call("auth.test", {}, write=True)
-            if identity.get("team_id") != config["team"] or not identity.get("bot_id"):
-                raise ValueError("unexpected Slack bot workspace")
-            messages = slack.call("conversations.history", dict(channel=settings["channel"], oldest=self.table.ts,
-                                   latest=self.table.ts, inclusive="true", limit=1))["messages"]
-            with connection(self.table.database) as db:
-                marker = get_value(db, "claim")["marker"]
-            msg = next((m for m in messages if m["ts"] == self.table.ts), {})
-            block_id = next(iter(msg.get("blocks", [])), {}).get("block_id", "")
-            if msg.get("user") != identity["user_id"] or not (block_id == marker or block_id.startswith(marker + "-")):
-                raise ValueError("could not verify original Slack message and bot")
-            self.publisher = SlackPublisher(self.watch, slack, quiet_repeats=True)
+            self.publisher = SlackPublisher(self.watch, slack, quiet_repeats=True, team=config["team"])
+            with connection(self.publisher.database, write=True) as db:
+                set_value(db, "deployment_floor", floor)
         else:
             (directory / ".rehearsal").touch()
+
+    def poll_once(self):
+        self.exports.apply()
+        if self.online:
+            self.watch.poll()
+            with connection(self.watch.database) as db:
+                cursor = get_value(db, "cursor") or {}
+            print("Figma 승인 감시 · 목록 조회 완료 · 기준", cursor.get("label") or "승인 이력 없음", flush=True)
 
     def poll(self, stop):
         while not stop.is_set():
             delay = 60
             try:
                 with self.lock:
-                    received = self.exports.apply()
-                    if received and self.online:
-                        self.watch.poll_note = "Figma 승인 버전을 확인 중"
-                        self.watch.poll()
-                    elif self.online:
-                        self.watch.client.revision()
+                    self.poll_once()
                     record_issue(self.watch.database, "Figma 조회")
             except InspectionFailed:
                 print("Unity 이미지 검수 재시도", flush=True)
@@ -222,13 +220,17 @@ def main():
             child = None
             if app.publisher:
                 workers.append(threading.Thread(target=app.publisher.run, args=(stop,), daemon=True))
-                child = subprocess.Popen([sys.executable, root / "tracky_evidence.py", directory / "tracky.json", "--apply"])
+            next_collector_start = 0
             try:
                 for worker in workers:
                     worker.start()
                 print("Tracky ready", f"port={http.server_port}", f"publishing={app.active}", flush=True)
                 while not stop.is_set():
-                    if (child and child.poll() is not None) or not all(w.is_alive() for w in workers):
+                    if app.publisher and (child is None or child.poll() is not None) and time.monotonic() >= next_collector_start:
+                        child = subprocess.Popen([sys.executable, root / "tracky_evidence.py", directory / "tracky.json",
+                                                  "--apply", "--follow-publisher"])
+                        next_collector_start = time.monotonic() + 60
+                    if not all(w.is_alive() for w in workers):
                         raise RuntimeError("worker exited")
                     http.handle_request()
             finally:
