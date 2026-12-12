@@ -11,14 +11,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from figma_client import FigmaClient
-from figma_watch import ApprovalWatch, connection, get_value
-from figma_webhook import FigmaWebhook
-from notice_watch import NoticeWatch
-from review_ui import render_review, render_watch
-from review_history import record_inspection
-from review_inspection import inspect_release, mock_dir, read_sample
-from slack_publisher import SlackClient, SlackPublisher
+from tracky.figma_client import FigmaClient
+from tracky.figma_watch import ApprovalWatch, connection, get_value
+from tracky.figma_webhook import FigmaWebhook
+from tracky.notice_watch import NoticeWatch
+from tracky.review_ui import render_review, render_watch
+from tracky.review_history import record_inspection
+from tracky.review_inspection import inspect_release, mock_dir, read_sample
+from tracky.slack_publisher import SlackClient, SlackPublisher
 from unity_watch import UnityWatch, prepare_samples
 
 
@@ -86,7 +86,7 @@ class ReviewHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/review.css":
-            asset = root_dir / "review.css"
+            asset = root_dir / "tracky" / "review.css"
             content_type = "text/css; charset=utf-8"
         elif path.startswith("/mock/") and Path(path).suffix.lower() in {".svg", ".png", ".jpg", ".jpeg"}:
             directory = self.watch.mock_dir if self.watch else mock_dir

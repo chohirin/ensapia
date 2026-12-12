@@ -14,10 +14,10 @@ import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from figma_client import FigmaClient, FigmaError
-from figma_watch import connection, get_value, set_value
-from slack_publisher import SlackClient, SlackError, message_content, schedule_receipt
-from tracky_agreement import Statement, link_sources, schedules_for, stored_schedules
+from tracky.figma_client import FigmaClient, FigmaError
+from tracky.figma_watch import connection, get_value, set_value
+from tracky.slack_publisher import SlackClient, SlackError, message_content, schedule_receipt
+from tracky.tracky_agreement import Statement, link_sources, schedules_for, stored_schedules
 
 
 def keychain(service, account):

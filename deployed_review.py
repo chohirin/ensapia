@@ -15,13 +15,13 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from deployed_exports import InspectionFailed, InvalidExport, OldExport, RemoteExports
-from figma_client import FigmaClient, FigmaError
-from figma_watch import ApprovalWatch, connection, get_value
+from tracky.deployed_exports import InspectionFailed, InvalidExport, OldExport, RemoteExports
+from tracky.figma_client import FigmaClient, FigmaError
+from tracky.figma_watch import ApprovalWatch, connection, get_value
 from review_server import ReviewHandler, resume_report
 from tracky_status import record_issue
-from slack_publisher import SlackClient, SlackPublisher
-from tracky_env import load_env, root
+from tracky.slack_publisher import SlackClient, SlackPublisher
+from tracky.tracky_env import load_env, root
 from tracky_evidence import EvidenceTable
 from unity_transfer import max_payload
 

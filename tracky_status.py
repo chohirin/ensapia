@@ -7,8 +7,8 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from figma_watch import connection, get_value, set_value
-from review_ui import status_labels
+from tracky.figma_watch import connection, get_value, set_value
+from tracky.review_ui import status_labels
 
 
 def record_issue(database, stage, reason=None):
