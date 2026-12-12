@@ -1,0 +1,9 @@
+{
+  "_comment": "공지 반영 확인 표의 위치와 담당자. 공지 제목 머리말([뽑기], [상점])로 위치를 고른다. 공지를 고칠 일은 notice_owner에게 간다.",
+  "locations": {
+    "뽑기": {"label": "뽑기 상세", "owner": "@paekseunghoon"},
+    "상점": {"label": "상점", "owner": "@yerin-lab"}
+  },
+  "default": {"label": "상점", "owner": "@yerin-lab"},
+  "notice_owner": "@chohirin"
+}

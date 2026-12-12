@@ -76,7 +76,7 @@ class WebhookTest(Base):
         self.hook.state.write_text('{"id": "old"}', encoding="utf-8")
         self.assertTrue(self.hook.start())
         self.hook.close()
-        self.hook.webhook_id = None
+        self.hook.webhook_ids = []
         self.assertEqual([(method, url.rsplit("/", 1)[1]) for method, url, _ in self.calls],
                          [("DELETE", "old"), ("POST", "webhooks"), ("DELETE", "77")])
         body = self.calls[1][2]
