@@ -14,8 +14,8 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from figma_client import FigmaError
-from safe_file import replace_file
+from tracky.figma_client import FigmaError
+from tracky.safe_file import replace_file
 
 
 export_folder = Path("Exports") / "shop"

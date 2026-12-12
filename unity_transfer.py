@@ -11,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
-from tracky_env import load_env
+from tracky.tracky_env import load_env
 
 slots = ("shop-list", "shop-detail")
 max_payload = 12 * 1024 * 1024
