@@ -1,0 +1,34 @@
+[
+  {
+    "name": "기본 가정",
+    "manual_check": 4,
+    "manual_lookup": 2,
+    "table_check": 1.5,
+    "tracky_lookup": 0.5,
+    "recheck_rate": 0.25,
+    "recheck_minutes": 3,
+    "false_alarm_rate": 0.1,
+    "false_alarm_minutes": 4,
+    "daily_maintenance": 10,
+    "daily_changes": [1, 5, 10, 20]
+  },
+  {
+    "name": "재확인 부담이 큰 날",
+    "recheck_rate": 0.9,
+    "false_alarm_rate": 0.35
+  },
+  {
+    "name": "기업 기본 가정",
+    "mask_minutes": 0.35, "access_setup_minutes": 40, "setup_days": 20, "access_daily": 3,
+    "verify_rate": 0.25, "verify_minutes": 0.8, "verify_fee": 20,
+    "rework_rate": 0.05, "rework_minutes": 4, "confirm_rate": 0.1, "confirm_minutes": 2,
+    "restore_rate": 0.05, "restore_minutes": 2, "restricted_rate": 0.15, "restricted_minutes": 3
+  },
+  {
+    "name": "접근 제한이 잦은 날",
+    "mask_minutes": 0.35, "access_setup_minutes": 40, "setup_days": 20, "access_daily": 3,
+    "verify_rate": 0.25, "verify_minutes": 0.8, "verify_fee": 20,
+    "rework_rate": 0.05, "rework_minutes": 4, "confirm_rate": 0.1, "confirm_minutes": 2,
+    "restore_rate": 0.05, "restore_minutes": 2, "restricted_rate": 0.6, "restricted_minutes": 3
+  }
+]
