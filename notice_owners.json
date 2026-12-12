@@ -1,9 +1,14 @@
 {
-  "_comment": "공지 반영 확인 표의 위치와 담당자. 공지 제목 머리말([뽑기], [상점])로 위치를 고른다. 공지를 고칠 일은 notice_owner에게 간다.",
+  "_comment": "공지 반영 확인 표의 위치와 담당자. 공지 제목 머리말([뽑기], [상점])로 위치를 고른다. 공지를 고칠 일은 notice_owner에게 간다. 대화에서 맡겠다고 나선 사람이 있으면 그 사람이 담당자다. slack은 담당자 아이디와 Slack 멤버 ID를 잇는다. 비어 있으면 멘션 대신 글자로 적는다.",
   "locations": {
     "뽑기": {"label": "뽑기 상세", "owner": "@paekseunghoon"},
     "상점": {"label": "상점", "owner": "@yerin-lab"}
   },
   "default": {"label": "상점", "owner": "@yerin-lab"},
-  "notice_owner": "@chohirin"
+  "notice_owner": "@chohirin",
+  "slack": {
+    "@paekseunghoon": "U0CQW416DGF",
+    "@yerin-lab": "U0CQW3BTCBH",
+    "@chohirin": "U0CR9G7AVD4"
+  }
 }

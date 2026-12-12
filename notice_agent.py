@@ -69,9 +69,9 @@ statement_schema = {
         "properties": {
             "message_id": {"type": "string"},
             "item_name": {"type": "string"},
-            "field": {"type": "string", "enum": list(fields) + ["schedule"]},
+            "field": {"type": "string", "enum": list(fields) + ["schedule", "owner"]},
             "value": {"type": "string", "description": "가격은 숫자만, 등급은 노멀/레어/슈퍼레어, "
-                                                       "schedule은 YYYY-MM-DD 또는 YYYY-MM-DD HH:MM"},
+                                                       "schedule은 YYYY-MM-DD 또는 YYYY-MM-DD HH:MM, owner는 본인"},
             "decided": {"type": "boolean", "description": "확정이나 합의면 참, 제안이나 질문이면 거짓"},
         }}}},
 }
@@ -138,7 +138,9 @@ class OpenAIReader:
                   "답글에 아이템 이름이 없으면 원글의 아이템 이름을 item_name에 적어라. "
                   "언제 고치거나 반영하겠다는 일정은 field를 schedule로 두고 value에 날짜를 YYYY-MM-DD(시각이 있으면 "
                   "YYYY-MM-DD HH:MM)로 적어라. '내일', '금요일' 같은 말은 오늘 날짜를 기준으로 바꿔라. "
-                  "약속하거나 정한 일정이면 decided를 참으로 둬라.\n"
+                  "약속하거나 정한 일정이면 decided를 참으로 둬라. "
+                  "글쓴이가 그 아이템을 자기가 맡거나 고치겠다고 나서면('제가 할게요', '제가 맡을게요') "
+                  "field를 owner로, value를 본인으로, decided를 참으로 둬라.\n"
                   f"오늘: {datetime.now(korea):%Y-%m-%d (%a)}\n"
                   f"아이템 이름: {', '.join(names)}\n\n"
                   + "\n".join(f"[{m['id']}] {m['at']} {m['author']}"
@@ -255,8 +257,8 @@ def same(field, left, right):
     return compact(str(left)) == compact(str(right))
 
 
-statuses = ("반영 완료", "미반영", "공지 수정 필요", "확인 필요")
-status_marks = {"반영 완료": "⭕", "미반영": "❌", "공지 수정 필요": "🔺", "확인 필요": "❓"}
+statuses = ("반영 완료", "미반영", "수정 필요", "확인 필요")
+status_marks = {"반영 완료": "⭕", "미반영": "❌", "수정 필요": "🔺", "확인 필요": "❓"}
 
 
 def load_owners(path=root_dir / "notice_owners.json"):
@@ -275,6 +277,41 @@ def value_text(field, value):
     return f"{value} 해피" if field == "price" else str(value)
 
 
+def person(author, source):
+    """Slack은 사용자 ID라 표에서 이름으로 보이게 멘션으로 바꾸고, Figma는 이름을 그대로 쓴다."""
+    if source == "Slack" and re.fullmatch(r"[UW][A-Z0-9]+", author or ""):
+        return f"<@{author}>"
+    return f"@{author}" if author else ""
+
+
+def slack_people(owner, owners):
+    """'@paekseunghoon'처럼 적힌 담당자를 notice_owners.json의 slack 목록으로 Slack 멘션으로 바꾼다.
+    목록에 없으면 글자 그대로 둔다."""
+    people = owners.get("slack") or {}
+    return re.sub(r"@[\w.-]+", lambda m: f"<@{people[m.group(0)]}>" if people.get(m.group(0)) else m.group(0),
+                  owner)
+
+
+def claimed(decided, key):
+    """그 아이템을 맡겠다고 나서거나 고칠 날짜를 약속한 사람 중 가장 나중 사람. 없으면 빈 문자열."""
+    said = [decided[k] for k in ((key, "owner"), (key, "schedule")) if k in decided]
+    latest = max(said, key=lambda d: d["at"], default=None)
+    return person(latest["author"], latest["source"]) if latest else ""
+
+
+def owner_cell(owner):
+    """'<@U123> @chohirin'처럼 섞인 담당자 칸. Slack 멘션은 이름으로 보이게 사용자 요소로 넣는다."""
+    elements = []
+    for part in re.split(r"(<@[UW][A-Z0-9]+>)", owner):
+        found = re.fullmatch(r"<@([UW][A-Z0-9]+)>", part)
+        if found:
+            elements.append({"type": "user", "user_id": found.group(1)})
+        elif part:
+            elements.append({"type": "text", "text": part})
+    elements = elements or [{"type": "text", "text": "-"}]
+    return {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": elements}]}
+
+
 def plan(notices, game, decided, owners, asset_base=""):
     """공지 아이템마다 한 줄을 만든다. 맞는 아이템도 넣어 무엇을 확인했는지 보이게 한다."""
     rows = []
@@ -291,7 +328,7 @@ def plan(notices, game, decided, owners, asset_base=""):
             if planned:
                 links.append(("일정", planned["url"]))
             if not found:
-                rows.append(dict(row, status="확인 필요",
+                rows.append(dict(row, status="확인 필요", owner=slack_people(row["owner"], owners),
                                  reasons=["게임에 이 이름의 아이템이 없습니다. 이름이 다르게 들어갔는지 확인하세요."]))
                 continue
             if asset_base:
@@ -322,13 +359,17 @@ def plan(notices, game, decided, owners, asset_base=""):
             elif unread:
                 status = "확인 필요"
             elif notice_wrong:
-                status, row["owner"] = "공지 수정 필요", owners["notice_owner"]
+                status, row["owner"] = "수정 필요", owners["notice_owner"]
             else:
                 status = "반영 완료"
                 checked = [f"{fields[f]} {value_text(f, found.get(f))}" for f in ("rarity", "price")]
                 row["reasons"] = [", ".join(checked) + " 공지와 같음"]
             if game_wrong and notice_wrong:
                 row["owner"] += " " + owners["notice_owner"]
+            claim = claimed(decided, key)
+            if claim:
+                row["owner"] = claim
+            row["owner"] = slack_people(row["owner"], owners)
             rows.append(dict(row, status=status))
     return rows
 
@@ -359,7 +400,7 @@ def summary_line(rows, notices, checked_at):
     counts = {s: sum(r["status"] == s for r in rows) for s in statuses}
     title = notices[0]["title"] + (f" 외 {len(notices) - 1}건" if len(notices) > 1 else "") if notices else "공지 없음"
     return (f"공지 반영 확인 / {title}\n검사 {checked_at} / 반영 완료 {counts['반영 완료']}/{len(rows)}"
-            f" / 미반영 {counts['미반영']} / 공지 수정 필요 {counts['공지 수정 필요']} / 확인 필요 {counts['확인 필요']}")
+            f" / 미반영 {counts['미반영']} / 수정 필요 {counts['수정 필요']} / 확인 필요 {counts['확인 필요']}")
 
 
 def dates_in(text):
@@ -396,9 +437,9 @@ def message(rows, notices, exported_at, marker, checked_at, today=None):
     today = today or datetime.now(korea).date()
     summary = summary_line(rows, notices, checked_at)
     table = [[raw_cell(t) for t in ("위치", "담당자", "판정", "이유", "일정", "근거")]]
-    order = {s: i for i, s in enumerate(("미반영", "공지 수정 필요", "확인 필요", "반영 완료"))}
+    order = {s: i for i, s in enumerate(("미반영", "수정 필요", "확인 필요", "반영 완료"))}
     for r in sorted(rows, key=lambda r: order[r["status"]])[:40]:
-        table.append([location_cell(r), raw_cell(r["owner"]), raw_cell(f"{status_marks[r['status']]} {r['status']}"),
+        table.append([location_cell(r), owner_cell(r["owner"]), raw_cell(f"{status_marks[r['status']]} {r['status']}"),
                       raw_cell("\n".join(r["reasons"])), schedule_cell(r, today), link_cell(r["links"])])
     blocks = [{"type": "section", "block_id": marker, "text": {"type": "plain_text", "text": summary}}]
     if rows:
@@ -408,6 +449,33 @@ def message(rows, notices, exported_at, marker, checked_at, today=None):
             f"게임 입력은 연습용 Unity 프로젝트가 {korean_time(exported_at)}에 내보낸 값입니다. 실제 게임이 아닙니다.")
     blocks.append({"type": "context", "elements": [{"type": "plain_text", "text": note}]})
     return {"text": summary, "blocks": blocks}
+
+
+needs_action = ("미반영", "수정 필요", "확인 필요")
+
+
+def alerts(rows, before, reminders, today):
+    """멘션할 글과 지울 하루 전 알림.
+    반영 완료였다가 다시 손볼 일이 생긴 줄과, 반영 예정일이 내일인 줄만 알린다. 같은 예정일은 한 번만 알린다.
+    일정을 다른 날로 고치거나 일정이 없어지면 이미 보낸 하루 전 알림은 지울 목록에 넣는다."""
+    posts, by_place = [], {r["location"]: r for r in rows}
+    for r in rows:
+        was = before.get(r["location"])
+        if was == "반영 완료" and r["status"] in needs_action:
+            posts.append(("", f"{r['owner']} {r['location']}: {status_marks[was]} {was} → "
+                              f"{status_marks[r['status']]} {r['status']}"))
+        planned = dates_in(r.get("schedule"))
+        key = f"{r['location']}|{planned[0].isoformat()}" if planned else ""
+        if (planned and r["status"] in needs_action and (planned[0] - today).days == 1
+                and key not in reminders):
+            posts.append((key, f"{r['owner']} {r['location']}: 내일({planned[0]:%m/%d}) 반영 예정입니다"))
+    stale = []
+    for key in reminders:
+        place, _, day = key.rpartition("|")
+        planned = dates_in((by_place.get(place) or {}).get("schedule"))
+        if not planned or planned[0].isoformat() != day:
+            stale.append(key)
+    return posts, stale
 
 
 class NoticeAgent:
@@ -466,7 +534,7 @@ class NoticeAgent:
         rows = plan(notices, game, decided, self.owners, self.asset_base)
         return notices, rows, exported_at, problems
 
-    def check(self, publish=True):
+    def check(self, publish=True, today=None):
         state = self.load()
         if self.existing_only:
             self.verify_receipt(state)
@@ -486,6 +554,24 @@ class NoticeAgent:
                                                               "unfurl_links": False, "unfurl_media": False}, write=True)
                 state["ts"] = posted["ts"]
             state.update(marker=marker, digest=digest)
+            self.save(state)
+        if publish and self.slack and state.get("ts"):
+            reminders = dict(state.get("reminders") or {})
+            posts, stale = alerts(rows, state.get("statuses") or {}, reminders, today or datetime.now(korea).date())
+            for key in stale:
+                try:
+                    self.slack.call("chat.delete", {"channel": self.channel, "ts": reminders[key]}, write=True)
+                except SlackError:
+                    pass  # 이미 누가 지웠으면 그대로 둔다.
+                del reminders[key]
+            for key, text in posts:
+                posted = self.slack.call("chat.postMessage", {"channel": self.channel, "thread_ts": state["ts"],
+                                                              "text": text, "unfurl_links": False,
+                                                              "unfurl_media": False}, write=True)
+                if key:
+                    reminders[key] = posted["ts"]
+            state.pop("reminded", None)
+            state.update(statuses={r["location"]: r["status"] for r in rows}, reminders=reminders)
             self.save(state)
         return rows, notices, problems
 

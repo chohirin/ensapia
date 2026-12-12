@@ -70,7 +70,7 @@ def test_plan_finds_wrong_price_and_missing_item(tmp_path):
     assert glasses["links"][0] == ("에셋", "https://repo.test/Items/sky-glasses/sky-glasses.asset")
     assert by_item["별 귀걸이"]["status"] == "확인 필요"
     summary = na.summary_line(rows, notices, "2026-12-12 11:20")
-    assert "반영 완료 1/3 / 미반영 1 / 공지 수정 필요 0 / 확인 필요 1" in summary
+    assert "반영 완료 1/3 / 미반영 1 / 수정 필요 0 / 확인 필요 1" in summary
 
 
 def test_agreement_overrides_notice_and_flags_notice():
@@ -92,7 +92,7 @@ def test_agreement_overrides_notice_and_flags_notice():
     notices = [{"title": "[뽑기] 테스트", "image_url": "img", "period": "",
                 "items": [{"name": "하늘 안경", "rarity": "노멀", "price": 100}]}]
     rows = na.plan(notices, {"하늘안경": game_items[1]}, decided, owners)
-    assert rows[0]["status"] == "공지 수정 필요" and rows[0]["owner"] == "@notice"
+    assert rows[0]["status"] == "수정 필요" and rows[0]["owner"] == "@notice"
     assert rows[0]["reasons"] == ["가격: 공지 100 해피, 합의 80 해피. 공지를 고쳐야 합니다"]
     assert ("합의", "u2") in rows[0]["links"]
 
@@ -105,12 +105,12 @@ def test_agent_posts_once_then_updates_same_message(tmp_path, monkeypatch):
                            FakeReader(notice), slack, "C1", state_dir=tmp_path / "state", owners=owners)
     agent.check()
     agent.check()  # 결과가 같으면 다시 올리지 않는다.
-    writes = [c for c in slack.calls if c[0].startswith("chat.")]
+    writes = [c for c in slack.calls if c[0].startswith("chat.") and "thread_ts" not in c[1]]
     assert [c[0] for c in writes] == ["chat.postMessage"]
     (tmp_path / "unity" / "Exports" / "shop" / "manifest.json").write_text(json.dumps(
         {"exported_at": "later", "items": game_items[:1]}), encoding="utf-8")
     agent.check()
-    writes = [c for c in slack.calls if c[0].startswith("chat.")]
+    writes = [c for c in slack.calls if c[0].startswith("chat.") and "thread_ts" not in c[1]]
     assert writes[-1][0] == "chat.update" and writes[-1][1]["ts"] == "111.222"
     table = next(b for b in writes[-1][1]["blocks"] if b["type"] == "table")
     assert [c["text"] for c in table["rows"][0]] == ["위치", "담당자", "판정", "이유", "일정", "근거"]
@@ -119,6 +119,55 @@ def test_agent_posts_once_then_updates_same_message(tmp_path, monkeypatch):
     assert table["rows"][1][2]["text"] == "❓ 확인 필요"  # 게임에서 아이템이 빠졌다.
     evidence = table["rows"][1][5]["elements"][0]["elements"]
     assert evidence[0]["type"] == "link" and evidence[0]["text"] in ("에셋", "공지")
+
+
+def test_thread_mentions_only_when_done_item_breaks(tmp_path, monkeypatch):
+    monkeypatch.setattr(na, "fetch", fetcher)
+    slack = FakeSlack()
+    people = dict(owners, slack={"@gacha": "U0GACHA"})
+    agent = na.NoticeAgent(project(tmp_path / "unity", game_items), "https://example.test/site/",
+                           FakeReader(notice), slack, "C1", state_dir=tmp_path / "state", owners=people)
+    agent.check()  # 처음 본 판정은 알리지 않는다.
+    assert not [c for c in slack.calls if "thread_ts" in c[1]]
+    table = next(b for b in slack.calls[-1][1]["blocks"] if b["type"] == "table")
+    assert table["rows"][1][1]["elements"][0]["elements"][0] == {"type": "user", "user_id": "U0GACHA"}
+    (tmp_path / "unity" / "Exports" / "shop" / "manifest.json").write_text(json.dumps(
+        {"exported_at": "later", "items": [dict(game_items[0], price=999), game_items[1]]}), encoding="utf-8")
+    agent.check()  # 반영 완료였던 달빛 모자가 틀어졌다.
+    alerts = [c[1] for c in slack.calls if "thread_ts" in c[1]]
+    assert len(alerts) == 1 and alerts[0]["thread_ts"] == "111.222"
+    assert alerts[0]["text"] == "<@U0GACHA> [뽑기 상세] 달빛 모자: ⭕ 반영 완료 → ❌ 미반영"
+
+
+def test_schedule_reminder_goes_once_the_day_before():
+    from datetime import date
+    row = dict(location="[상점] 복숭아 가방", owner="<@U0SHOP>", status="미반영", schedule="2026-12-14")
+    posts, stale = na.alerts([row], {}, {}, date(2026, 12, 13))
+    assert posts == [("[상점] 복숭아 가방|2026-12-14", "<@U0SHOP> [상점] 복숭아 가방: 내일(12/14) 반영 예정입니다")]
+    sent = {"[상점] 복숭아 가방|2026-12-14": "333.444"}
+    assert na.alerts([row], {}, sent, date(2026, 12, 13)) == ([], [])
+    assert na.alerts([row], {}, {}, date(2026, 12, 12)) == ([], [])
+    assert na.alerts([dict(row, status="반영 완료")], {}, {}, date(2026, 12, 13)) == ([], [])
+    # 일정을 모레로 고치면 보냈던 알림을 지울 목록에 넣는다.
+    assert na.alerts([dict(row, schedule="2026-12-15")], {}, sent, date(2026, 12, 13)) ==         ([], ["[상점] 복숭아 가방|2026-12-14"])
+
+
+def test_reminder_is_deleted_when_schedule_moves(tmp_path, monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(na, "fetch", fetcher)
+    slack = FakeSlack()
+    statements = [{"message_id": "slack-1797000000.000100", "item_name": "하늘 안경", "field": "schedule",
+                   "value": "2026-12-14", "decided": True}]
+    reader = FakeReader(notice, statements)
+    slack.history = [{"ts": "1797000000.000100", "user": "U1", "text": "하늘 안경 내일까지 고칠게요"}]
+    agent = na.NoticeAgent(project(tmp_path / "unity", game_items), "https://example.test/site/",
+                           reader, slack, "C1", state_dir=tmp_path / "state", owners=owners)
+    agent.check(today=date(2026, 12, 13))
+    assert [c[1]["text"] for c in slack.calls if "thread_ts" in c[1]] == ["<@U1> [뽑기 상세] 하늘 안경: 내일(12/14) 반영 예정입니다"]
+    statements[0]["value"] = "2026-12-15"
+    agent.check(today=date(2026, 12, 13))
+    assert ("chat.delete", {"channel": "C1", "ts": "111.222"}) in slack.calls
+    assert agent.load()["reminders"] == {}
 
 
 def test_reader_caches_by_input(tmp_path, monkeypatch):
@@ -283,6 +332,25 @@ def test_slack_thread_replies_are_collected():
 
     found = na.slack_messages(Slack(), "C1", "https://w.slack.com")
     assert [m["id"] for m in found] == ["slack-100.0", "slack-101.0"] and found[1]["parent"] == "slack-100.0"
+
+
+def test_person_who_volunteers_becomes_owner():
+    notices = [{"title": "[뽑기] 테스트", "image_url": "img", "period": "",
+                "items": [{"name": "하늘 안경", "rarity": "노멀", "price": 100},
+                          {"name": "달빛 모자", "rarity": "슈퍼레어", "price": 480}]}]
+    game = {"하늘안경": game_items[1], "달빛모자": game_items[0]}
+    decided = {("하늘안경", "owner"): dict(value="본인", at="2026-12-12 10:00", url="u1", source="Slack",
+                                         author="U0ABC"),
+               ("하늘안경", "schedule"): dict(value="2026-12-14", at="2026-12-12 11:00", url="u2", source="Figma",
+                                            author="yerin")}
+    rows = {r["item"]: r for r in na.plan(notices, game, decided, owners)}
+    assert rows["하늘 안경"]["owner"] == "@yerin"
+    assert rows["달빛 모자"]["owner"] == "@gacha"
+    del decided[("하늘안경", "schedule")]
+    rows = {r["item"]: r for r in na.plan(notices, game, decided, owners)}
+    assert rows["하늘 안경"]["owner"] == "<@U0ABC>"
+    cell = na.owner_cell("<@U0ABC> @notice")["elements"][0]["elements"]
+    assert cell == [{"type": "user", "user_id": "U0ABC"}, {"type": "text", "text": " @notice"}]
 
 
 def test_schedule_cell_shows_plan_and_sale_d_day():
