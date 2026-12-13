@@ -91,7 +91,7 @@ Figma 댓글에서 팀은 복숭아 가방의 등급을 공지대로 **슈퍼레
 config:
   flowchart:
     padding: 25
-    minNodeWidth: 120
+    minNodeWidth: 130
     nodeSpacing: 50
     rankSpacing: 60
 ---
