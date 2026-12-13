@@ -131,8 +131,8 @@ class AgreementTest(unittest.TestCase):
         self.assertEqual(self.table.read()[0], self.report)
 
         rows = next(b["rows"] for b in msg["blocks"] if b["type"] == "table")
-        self.assertEqual([c["text"] for c in rows[0]], ["위치", "담당자", "이미지 반영", "관측 근거·일정"])
-        self.assertEqual(rows[2][2]["text"], "미반영")
+        self.assertEqual([c["text"] for c in rows[0]], ["위치", "담당자", "판정", "관측 근거·일정"])
+        self.assertEqual(rows[2][2]["text"], "❌ 미반영")
         parts = rows[2][3]["elements"][0]["elements"]
         self.assertEqual("".join(p["text"] for p in parts),
                          "관측  이전 승인본과 일치합니다.\n일정  다음 배포 확정 (이번 배포에서 정정)")

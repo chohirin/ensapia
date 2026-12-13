@@ -46,7 +46,7 @@ def hat_table(run):
     report = dict(change, checked_at=run.checked_at, rows=rows, total=len(rows),
                   counts=Counter(r["status"] for r in rows),
                   approved=dict(label=approved["figma_version_label"], url=approved["figma_url"]))
-    return visible_table(message_content(report, "debate-sample"))
+    return visible_table(message_content(report, "debate-sample", legacy=True))
 
 
 def overlay_example(run, folder):

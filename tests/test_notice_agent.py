@@ -344,7 +344,7 @@ def test_person_who_volunteers_becomes_owner():
                ("하늘안경", "schedule"): dict(value="2026-12-14", at="2026-12-12 11:00", url="u2", source="Figma",
                                             author="yerin")}
     rows = {r["item"]: r for r in na.plan(notices, game, decided, owners)}
-    assert rows["하늘 안경"]["owner"] == "@yerin"
+    assert rows["하늘 안경"]["owner"] == "<@U0ABC> @yerin"  # 나선 사람과 날짜를 약속한 사람 모두
     assert rows["달빛 모자"]["owner"] == "@gacha"
     del decided[("하늘안경", "schedule")]
     rows = {r["item"]: r for r in na.plan(notices, game, decided, owners)}
@@ -367,3 +367,60 @@ def test_schedule_cell_shows_plan_and_sale_d_day():
     rows[0]["schedule"] = ""
     assert na.schedule_cell(rows[0], date(2026, 12, 10))["elements"][0]["elements"][0]["text"] == "일정 미확정"
     assert na.schedule_cell(rows[0], date(2026, 12, 10))["elements"][0]["elements"][1]["text"] == "\n판매 시작 D-2"
+
+
+def test_figma_name_maps_to_slack_member():
+    people = dict(owners, figma={"백승훈": "@gacha"}, slack={"@gacha": "U0GACHA"})
+    decided = {("하늘안경", "owners"): [dict(at="a", source="Figma", author="백승훈"),
+                                      dict(at="b", source="Slack", author="U0SHOP")]}
+    notices = [{"title": "[상점] 테스트", "image_url": "img", "period": "",
+                "items": [{"name": "하늘 안경", "rarity": "노멀", "price": 80}]}]
+    rows = na.plan(notices, {"하늘안경": game_items[1]}, decided, people)
+    assert rows[0]["owner"] == "<@U0GACHA> <@U0SHOP>"
+
+
+def test_image_table_rows_join_the_todo_table():
+    image = {"ts": "1797.5", "bot_id": "B2", "blocks": [
+        {"type": "section", "block_id": "inspection-" + "a" * 32,
+         "text": {"type": "plain_text", "text": "달빛 모자 (moonlight-hat) · r1\n색 변경"}},
+        {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
+            {"type": "link", "url": "https://figma.example/v3", "text": "Figma 승인 썸네일"}]}]},
+        {"type": "table", "rows": [
+            [{"type": "raw_text", "text": t} for t in ("위치", "담당자", "판정", "관측 근거·일정")],
+            [{"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
+                {"type": "text", "text": "[상점 목록] "}, {"type": "text", "text": "달빛 모자"}]}]},
+             {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
+                 {"type": "user", "user_id": "U0GACHA"}]}]},
+             {"type": "raw_text", "text": "❌ 미반영"},
+             {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
+                 {"type": "text", "text": "관측"}, {"type": "text", "text": "  진보라 v2 썸네일이 남아 있음\n"},
+                 {"type": "text", "text": "일정"}, {"type": "text", "text": "  일정 미확정"}]}]}],
+            [{"type": "raw_text", "text": "상점 상세"}, {"type": "raw_text", "text": "@shop"},
+             {"type": "raw_text", "text": "부분 반영"},
+             {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
+                 {"type": "text", "text": "관측  일부만 바뀜\n일정  미정"}]}]}]]}]}
+    slack = FakeSlack([{"ts": "1797.1", "user": "U1", "text": "아무 이야기"}, image])
+    rows = na.image_rows(slack, "C1", "https://w.slack.com", {}, owners)
+    assert [(r["location"], r["owner"], r["status"]) for r in rows] == [
+        ("[상점 목록 이미지] 달빛 모자", "<@U0GACHA>", "미반영"), ("[상점 상세 이미지] 달빛 모자", "@shop", "미반영")]
+    assert rows[0]["reasons"] == ["진보라 v2 썸네일이 남아 있음"]
+    assert rows[1]["reasons"] == ["부분 반영. 일부만 바뀜"]
+    assert ("승인", "https://figma.example/v3") in rows[0]["links"]
+    claim = {("달빛모자", "owners"): [dict(at="a", source="Slack", author="U0ME")]}
+    assert na.image_rows(slack, "C1", "https://w.slack.com", claim, owners)[0]["owner"] == "<@U0ME>"
+
+
+def test_slack_watcher_wakes_when_image_table_is_edited():
+    class Slack:
+        edited = "1.0"
+
+        def call(self, method, params, write=False):
+            return {"messages": [{"ts": "1.0", "bot_id": "B", "edited": {"ts": self.edited},
+                                  "blocks": [{"block_id": "inspection-x"}]}]}
+    slack, woke = Slack(), []
+    trigger = type("T", (), {"on_slack": lambda self: woke.append(1)})()
+    watcher = na.SlackWatcher(slack, "C1", trigger, ["달빛 모자"])
+    watcher.poll()
+    assert not watcher.poll() and not woke
+    slack.edited = "2.0"
+    assert watcher.poll() and woke

@@ -4,7 +4,8 @@ import json
 import re
 import sqlite3
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
@@ -131,6 +132,48 @@ class SlackClient:
             params["cursor"] = cursor
 
 
+owners_file = Path(__file__).resolve().parents[1] / "notice_owners.json"
+korea = timezone(timedelta(hours=9))
+status_marks = {"반영 완료": "⭕", "미반영": "❌", "부분 반영": "🔺", "확인 필요": "❓"}
+
+
+def slack_people(path=owners_file):
+    """담당자 아이디와 Slack 멤버 ID 목록. 공지 표와 같은 notice_owners.json을 쓴다."""
+    try:
+        return {k: v for k, v in (json.loads(path.read_text(encoding="utf-8")).get("slack") or {}).items() if v}
+    except (OSError, ValueError):
+        return {}
+
+
+def owner_cell(owner, people):
+    """'@paekseunghoon'처럼 적힌 담당자를 Slack 멘션으로 바꿔 이름으로 보이게 한다. 목록에 없으면 글자 그대로 둔다."""
+    elements = []
+    for part in re.split(r"(@[\w.-]+)", owner or ""):
+        if people.get(part):
+            elements.append({"type": "user", "user_id": people[part]})
+        elif part and elements and elements[-1]["type"] == "text":
+            elements[-1]["text"] += part
+        elif part:
+            elements.append({"type": "text", "text": part})
+    elements = elements or [{"type": "text", "text": "-"}]
+    return {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": elements}]}
+
+
+def location_cell(label, item_name):
+    return {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
+        {"type": "text", "text": f"[{label}] "}, {"type": "text", "text": item_name, "style": {"bold": True}}]}]}
+
+
+def korean_time(value):
+    try:
+        moment = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+    except ValueError:
+        return str(value)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(korea).strftime("%Y-%m-%d %H:%M")
+
+
 def rich_link(url, label):
     return {"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": [
         {"type": "link", "url": url, "text": label}]}]}
@@ -175,19 +218,23 @@ def schedule_receipt(sequence, schedules):
     return {"layout": "observation-and-schedule", "sequence": sequence, "schedules": schedules}
 
 
-def message_content(report, block_id, schedules=None):
+def message_content(report, block_id, schedules=None, legacy=False):
+    """legacy는 토론 모듈이 검토해 고정한 예전 표 모양이다. 게시용은 공지 표와 같은 모양을 쓴다."""
     counts = report["counts"]
     total = report["total"]
     item = report["item"]
     approved = report["approved"]
     summary = (f"{item['name']} ({item['id']}) · {report['release_id']}\n"
-               f"{report['change_summary'][:1700]}\n검사 {report['checked_at']} · "
-               f"반영 완료 {counts['match']}/{total} · 미반영 {counts['mismatch']}"
-               + (f" · 부분 반영 {counts['partial']}" if counts.get("partial") else "")
-               + f" · 확인 필요 {counts['review']}")
+               f"{report['change_summary'][:1700]}\n")
+    sep = " · " if legacy else " / "
+    summary += (f"검사 {report['checked_at'] if legacy else korean_time(report['checked_at'])}{sep}"
+                f"반영 완료 {counts['match']}/{total}{sep}미반영 {counts['mismatch']}"
+                + (f"{sep}부분 반영 {counts['partial']}" if counts.get("partial") else "")
+                + f"{sep}확인 필요 {counts['review']}")
     if report.get("waiting_for_unity"):
-        summary += f" · Unity 저장본 대기 {total}/{total}"
-    rows = [[raw_cell(title) for title in ("위치", "담당자", "이미지 반영", "관측 근거·일정")]]
+        summary += f"{sep}Unity 저장본 대기 {total}/{total}"
+    people = slack_people()
+    rows = [[raw_cell(title) for title in ("위치", "담당자", "이미지 반영" if legacy else "판정", "관측 근거·일정")]]
     notes = []
     fallback = [summary, approved["url"]]
     for row in report["rows"]:
@@ -198,7 +245,12 @@ def message_content(report, block_id, schedules=None):
         if source and source.get("error"):
             description = source["error"]
         fallback.append(f"{row['label']} · {status}\n관측  {description}\n일정  {schedule}")
-        cells = [raw_cell(value) for value in (row["label"], row["owner"], status)]
+        mark = status_marks.get(status)
+        if legacy:
+            cells = [raw_cell(value) for value in (row["label"], row["owner"], status)]
+        else:
+            cells = [location_cell(row["label"], item["name"]), owner_cell(row["owner"], people),
+                     raw_cell(f"{mark} {status}" if mark else status)]
         cells.append(observation_cell(description, schedule, None if source else row.get("evidence_url")))
         if source and source.get("asset_path"):
             notes.append(f"{row['label']} 관측 파일 · {source['asset_path']}")
