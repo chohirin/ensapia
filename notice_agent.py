@@ -244,6 +244,10 @@ def agreements(messages, names, reader):
         if not message or not s["decided"] or compact(s["item_name"]) not in keys:
             continue
         key = (compact(s["item_name"]), s["field"])
+        if s["field"] == "owner":
+            claims = decided.setdefault((key[0], "owners"), [])
+            if all(c["author"] != message["author"] for c in claims):
+                claims.append(dict(at=message["at"], source=message["source"], author=message["author"]))
         if key not in decided or decided[key]["at"] <= message["at"]:
             decided[key] = dict(value=s["value"].strip(), at=message["at"], url=message["url"],
                                 source=message["source"], author=message["author"])
@@ -277,10 +281,14 @@ def value_text(field, value):
     return f"{value} 해피" if field == "price" else str(value)
 
 
-def person(author, source):
-    """Slack은 사용자 ID라 표에서 이름으로 보이게 멘션으로 바꾸고, Figma는 이름을 그대로 쓴다."""
+def person(author, source, owners=None):
+    """Slack은 사용자 ID라 멘션으로 바꾼다. Figma는 notice_owners.json의 figma 목록으로 담당자 아이디를 찾고,
+    없으면 Figma 이름을 그대로 쓴다."""
     if source == "Slack" and re.fullmatch(r"[UW][A-Z0-9]+", author or ""):
         return f"<@{author}>"
+    known = ((owners or {}).get("figma") or {}).get(author or "")
+    if source == "Figma" and known:
+        return known
     return f"@{author}" if author else ""
 
 
@@ -292,11 +300,19 @@ def slack_people(owner, owners):
                   owner)
 
 
-def claimed(decided, key):
-    """그 아이템을 맡겠다고 나서거나 고칠 날짜를 약속한 사람 중 가장 나중 사람. 없으면 빈 문자열."""
-    said = [decided[k] for k in ((key, "owner"), (key, "schedule")) if k in decided]
-    latest = max(said, key=lambda d: d["at"], default=None)
-    return person(latest["author"], latest["source"]) if latest else ""
+def claimed(decided, key, owners=None):
+    """그 아이템을 맡겠다고 나선 사람 모두와 고칠 날짜를 약속한 사람. 나선 순서대로 적는다. 없으면 빈 문자열."""
+    said = list(decided.get((key, "owners")) or [])
+    if (key, "owner") in decided and not said:
+        said.append(decided[(key, "owner")])
+    if (key, "schedule") in decided:
+        said.append(decided[(key, "schedule")])
+    names = []
+    for d in sorted(said, key=lambda d: d["at"]):
+        name = person(d["author"], d["source"], owners)
+        if name and name not in names:
+            names.append(name)
+    return " ".join(names)
 
 
 def owner_cell(owner):
@@ -366,12 +382,64 @@ def plan(notices, game, decided, owners, asset_base=""):
                 row["reasons"] = [", ".join(checked) + " 공지와 같음"]
             if game_wrong and notice_wrong:
                 row["owner"] += " " + owners["notice_owner"]
-            claim = claimed(decided, key)
+            claim = claimed(decided, key, owners)
             if claim:
                 row["owner"] = claim
             row["owner"] = slack_people(row["owner"], owners)
             rows.append(dict(row, status=status))
     return rows
+
+
+image_status = {"반영 완료": "반영 완료", "미반영": "미반영", "부분 반영": "미반영", "확인 필요": "확인 필요"}
+
+
+def cell_text(cell):
+    """Slack 표 칸의 글자. 멘션은 <@U..> 꼴로 남긴다."""
+    if cell.get("type") == "raw_text":
+        return cell.get("text", "")
+    parts = []
+    for section in cell.get("elements", []):
+        for e in section.get("elements", []):
+            parts.append(f"<@{e['user_id']}>" if e.get("type") == "user" else e.get("text", ""))
+    return "".join(parts)
+
+
+def image_rows(client, channel, workspace, decided, owners, limit=100):
+    """같은 채널에 이미지 검수 서버가 올린 가장 최근 표를 읽어 할 일 표의 줄로 바꾼다.
+    두 표를 한 곳에서 보게 하려는 것이다. 판정은 이미지 서버의 것을 그대로 옮긴다."""
+    answer = client.call("conversations.history", {"channel": channel, "limit": limit})
+    messages = answer.get("messages") if isinstance(answer, dict) else None
+    for m in messages if isinstance(messages, list) else []:
+        blocks = m.get("blocks") or [{}]
+        if not m.get("bot_id") or not str(blocks[0].get("block_id", "")).startswith("inspection-"):
+            continue
+        table = next((b for b in blocks if b.get("type") == "table"), None)
+        if not table:
+            continue
+        header = blocks[0].get("text", {}).get("text", "")
+        item = header.split(" (", 1)[0].strip()
+        approval = next((e for b in blocks if b.get("type") == "rich_text" for sec in b.get("elements", [])
+                         for e in sec.get("elements", []) if e.get("type") == "link"), None)
+        url = f"{workspace.rstrip('/')}/archives/{channel}/p{m['ts'].replace('.', '')}"
+        planned = decided.get((compact(item), "schedule"))
+        rows = []
+        for cells in table["rows"][1:]:
+            texts = [cell_text(c) for c in cells]
+            place = re.sub(r"^\[([^\]]+)\].*$", r"\1", texts[0]).strip() if texts[0].startswith("[") else texts[0]
+            status = texts[2].split(" ", 1)[-1] if texts[2][:1] in "⭕❌🔺❓" else texts[2]
+            seen = re.search(r"관측\s+(.*?)(?:\n일정|$)", texts[3], re.S)
+            reason = (seen.group(1).strip() if seen else texts[3]).replace("\n", " ")
+            if status == "부분 반영":
+                reason = "부분 반영. " + reason
+            links = [("이미지 표", url)] + ([("승인", approval["url"])] if approval else [])
+            if planned:
+                links.append(("일정", planned["url"]))
+            owner = claimed(decided, compact(item), owners) or texts[1]
+            rows.append(dict(item=item, place=f"{place} 이미지", location=f"[{place} 이미지] {item}",
+                             owner=slack_people(owner, owners), status=image_status.get(status, "확인 필요"),
+                             reasons=[reason], links=links, schedule=planned["value"] if planned else "", period=""))
+        return rows
+    return []
 
 
 def location_cell(row):
@@ -532,6 +600,11 @@ class NoticeAgent:
         names = sorted({i["name"] for n in notices for i in n["items"]})
         decided = agreements(messages, names, self.reader)
         rows = plan(notices, game, decided, self.owners, self.asset_base)
+        if self.slack:
+            try:
+                rows += image_rows(self.slack, self.channel, self.workspace, decided, self.owners)
+            except SlackError as error:
+                problems.append(f"이미지 검수 표를 읽지 못했습니다, {error}")
         return notices, rows, exported_at, problems
 
     def check(self, publish=True, today=None):
@@ -647,6 +720,7 @@ class SlackWatcher(Poller):
         self.client, self.channel = client, channel
         self.names = [compact(n) for n in names if n]
         self.seen = {}  # 글 ts -> 마지막 답글 ts
+        self.image_seen = None  # 이미지 검수 표의 마지막 수정 시각
 
     def about_item(self, text):
         return any(n in compact(text or "") for n in self.names)
@@ -654,6 +728,13 @@ class SlackWatcher(Poller):
     def poll(self):
         messages = self.client.call("conversations.history", {"channel": self.channel, "limit": 50}).get("messages", [])
         first, wake = not self.ready, False
+        image = next((m for m in messages if m.get("bot_id") and str(((m.get("blocks") or [{}])[0]).get(
+            "block_id", "")).startswith("inspection-")), None)
+        if image:
+            edited = (image.get("edited") or {}).get("ts") or image["ts"]
+            if not first and self.image_seen is not None and edited != self.image_seen:
+                wake = True  # 이미지 검수 표가 새 결과로 고쳐졌다.
+            self.image_seen = edited
         for m in messages:
             last = m.get("latest_reply") or ""
             before = self.seen.get(m["ts"])

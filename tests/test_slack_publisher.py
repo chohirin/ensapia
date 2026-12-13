@@ -109,8 +109,9 @@ class SlackDeliveryTest(unittest.TestCase):
             list(pool.map(lambda _: self.restart().poll(), range(2)))
         self.assertEqual(self.slack.calls.count("chat.postMessage"), 1)
         rows = next(b["rows"] for b in self.slack.message["blocks"] if b["type"] == "table")
-        self.assertEqual([(r[0]["text"], r[2]["text"]) for r in rows[1:]],
-                         [(surface["label"], "미반영") for surface in self.surfaces])
+        self.assertEqual([("".join(e["text"] for e in r[0]["elements"][0]["elements"]), r[2]["text"])
+                          for r in rows[1:]],
+                         [(f"[{surface['label']}] 달빛 모자", "❌ 미반영") for surface in self.surfaces])
         self.assertIn(f"반영 완료 0/{total}", self.slack.message["text"])
         self.assertIn("version-id=3", self.slack.message["text"])
         self.watch.poll()
@@ -161,3 +162,10 @@ class SlackDeliveryTest(unittest.TestCase):
             self.publisher.poll()
         self.assertFalse(self.publisher.status()["ready"])
         self.assertNotIn("chat.postMessage", self.slack.calls)
+
+
+def test_owner_cell_mentions_known_people_and_keeps_others():
+    from tracky.slack_publisher import korean_time, owner_cell
+    cell = owner_cell("@paekseunghoon @unknown", {"@paekseunghoon": "U0GACHA"})["elements"][0]["elements"]
+    assert cell == [{"type": "user", "user_id": "U0GACHA"}, {"type": "text", "text": " @unknown"}]
+    assert korean_time("2026-12-13T06:51:55.834148+00:00") == "2026-12-13 15:51"

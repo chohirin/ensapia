@@ -96,7 +96,7 @@ class UnityFlowTest(unittest.TestCase):
 
     def statuses(self):
         table = next(b["rows"] for b in self.slack.message["blocks"] if b["type"] == "table")
-        return [row[2]["text"] for row in table[1:]]
+        return [row[2]["text"].split(" ", 1)[-1] for row in table[1:]]
 
     def step(self):
         self.source.step()
