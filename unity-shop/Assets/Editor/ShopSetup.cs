@@ -30,7 +30,7 @@ public static class ShopSetup
     static void Create()
     {
         var catalog = ScriptableObject.CreateInstance<ShopCatalog>();
-        catalog.title = "상점 신규 아이템";
+        catalog.title = "달빛 밤 뽑기";
         catalog.currency = "해피";
         catalog.items.Add(Make("strawberry-ribbon", "딸기 리본", "레어", 120, "strawberry-ribbon"));
         catalog.items.Add(Make("mint-dress", "민트 원피스", "슈퍼레어", 450, "mint-dress"));

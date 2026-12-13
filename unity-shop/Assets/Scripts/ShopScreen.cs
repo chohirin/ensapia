@@ -58,7 +58,7 @@ public class ShopScreen : MonoBehaviour
 
         var picked = catalog.items.Find(item => item != null && item.itemId == selectedId);
         if (picked == null) return;
-        Label(transform, "상점 상세", 944, 24, 400, 48, 32, FontStyle.Bold);
+        Label(transform, "뽑기 상세", 944, 24, 400, 48, 32, FontStyle.Bold);
         var detail = Box(transform, "detail:" + picked.itemId, 944, 90, 440, 698, card);
         Picture(detail, picked.detailThumbnail, picked.tint, 20, 20, 400);
         Label(detail, picked.displayName, 20, 440, 400, 40, 28, FontStyle.Bold);
