@@ -24,7 +24,8 @@ poll_seconds = 2
 # 검사를 못 돌렸을 때 다시 해 보기까지 기다리는 시간. Figma 조회 한도를 넘기지 않으려고 둔다.
 retry_seconds = 30
 
-slots = {"shop-list": "상점 목록", "shop-detail": "상점 상세"}
+# 앱에서 이 그림이 보이는 곳은 뽑기 화면이다. 표에 나가는 위치 이름도 이것으로 맞춘다.
+slots = {"shop-list": "뽑기 목록", "shop-detail": "뽑기 상세"}
 
 
 def prepare_samples(source, target, surfaces=slots):
@@ -42,7 +43,7 @@ def prepare_samples(source, target, surfaces=slots):
     change, locations, catalog = read("change.json"), read("surfaces.json"), read("shop-catalog.json")
     known = {surface["slot"]: surface for surface in locations["surfaces"]}
     locations["surfaces"] = [
-        dict(known[slot], observed_path=f"observed/{slot}.png",
+        dict(known[slot], label=surfaces[slot], observed_path=f"observed/{slot}.png",
              evidence_url=f"/mock/observed/{slot}.png", evidence_label="Unity에서 내보낸 그림")
         for slot in surfaces
     ]

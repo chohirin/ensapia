@@ -143,6 +143,17 @@ class UnityFlowTest(unittest.TestCase):
         self.assertEqual(self.statuses(), ["미반영", "미반영"])
 
 
+class LabelTest(unittest.TestCase):
+    def test_live_labels_name_the_gacha_screen(self):
+        """시연 자료의 위치 이름은 그대로 두고, Unity 검사용 복사본만 앱 화면 이름을 쓴다."""
+        with tempfile.TemporaryDirectory() as temp:
+            samples = prepare_samples(mock_dir, Path(temp) / "s")
+            surfaces = json.loads((samples / "surfaces.json").read_text(encoding="utf-8"))["surfaces"]
+        self.assertEqual([s["label"] for s in surfaces], ["뽑기 목록", "뽑기 상세"])
+        original = json.loads((mock_dir / "surfaces.json").read_text(encoding="utf-8"))["surfaces"]
+        self.assertEqual(original[0]["label"], "상점 목록")
+
+
 class ToleranceTest(unittest.TestCase):
     """승인본은 SVG, 관측본은 다른 도구가 그린 PNG일 때의 판정."""
 

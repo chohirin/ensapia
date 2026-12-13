@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 6bcbdc68e954d4b4883b56159152adce, type: 3}
   m_Name: shop-catalog
   m_EditorClassIdentifier: Assembly-CSharp::ShopCatalog
-  title: "\uC0C1\uC810 \uC2E0\uADDC \uC544\uC774\uD15C"
+  title: "\uB2EC\uBE5B \uBC24 \uBF51\uAE30"
   currency: "\uD574\uD53C"
   items:
   - {fileID: 11400000, guid: e2c9f86ef13dbee4b80178bcf09df3ce, type: 2}
